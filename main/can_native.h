@@ -3,3 +3,6 @@
 esp_err_t can_native_init(void);
 void can_native_poll(void);
 void can_native_report(void);
+#include <stdbool.h>
+void can_native_set_log(bool enabled);
+void can_native_tick(void);
