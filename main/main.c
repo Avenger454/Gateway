@@ -11,7 +11,23 @@
 #include "freertos/task.h"
 #include "driver/uart.h"
 #include <math.h>
+#include <stdio.h>
+#include <string.h>
+#include "esp_app_desc.h"
+#include "serial_cmd.h"
 #define TAG "gateway"
+static bool diag=true,status_requested;
+static void command(const char *s){
+ if(!strcmp(s,"help"))puts("help | version | status | can status | can log on/off | diag on/off");
+ else if(!strcmp(s,"version"))printf("Firmware %s\n",esp_app_get_description()->version);
+ else if(!strcmp(s,"status"))status_requested=true;
+ else if(!strcmp(s,"can status"))can_native_report();
+ else if(!strcmp(s,"can log on")){can_native_set_log(true);puts("OK CAN log on");}
+ else if(!strcmp(s,"can log off")){can_native_set_log(false);puts("OK CAN log off");}
+ else if(!strcmp(s,"diag on")){diag=true;puts("OK diagnostics on");}
+ else if(!strcmp(s,"diag off")){diag=false;puts("OK diagnostics off");}
+ else puts("ERR unknown command; type help");
+}
 void app_main(void){
  i2c_master_bus_handle_t bus;
  i2c_master_bus_config_t i2c={.i2c_port=I2C_NUM_0,.sda_io_num=8,.scl_io_num=9,.clk_source=I2C_CLK_SRC_DEFAULT,.glitch_ignore_cnt=7,.flags.enable_internal_pullup=true};
@@ -30,8 +46,10 @@ void app_main(void){
  const fuel_config_t cfg={60,43.5,6.2};
  const vehicle_t v={.rpm=2200,.pw_ms=3.5,.dead_ms=1,.rail_gauge_psi=43.5,.map_abs_psi=14.7,.baro_abs_psi=14.7,.mph=65,.valid=true};
  gps_t gps={0};double volts[4]={NAN,NAN,NAN,NAN};unsigned adc_errors=0,fram_errors=0,channel=0;
+ serial_cmd_init();
  int64_t last=esp_timer_get_time(),last_adc=last;
  while(1){
+  serial_cmd_poll(command);
   can_native_poll();
   uint8_t buf[256];int n;int64_t now=esp_timer_get_time();
   while((n=uart_read_bytes(UART_NUM_1,buf,sizeof(buf),0))>0)gps_feed(&gps,buf,n,esp_timer_get_time());
@@ -39,12 +57,17 @@ void app_main(void){
   now=esp_timer_get_time();
   if(now-last>=1000000){
    double dt=(now-last)/1e6;last=now;double gph;
-   if(fuel_gph(&v,&cfg,&gph)){accumulate(&totals,&v,gph,dt);ESP_LOGI(TAG,"SIM mph=%.1f mpg=%.2f miles=%.4f",v.mph,gph>0?v.mph/gph:0,totals.distance_mm/1609344.0);if(fram&&storage_save(&totals)!=ESP_OK)fram_errors++;}
+   if(fuel_gph(&v,&cfg,&gph)){accumulate(&totals,&v,gph,dt);if(diag||status_requested)ESP_LOGI(TAG,"SIM mph=%.1f mpg=%.2f miles=%.4f",v.mph,gph>0?v.mph/gph:0,totals.distance_mm/1609344.0);if(fram&&storage_save(&totals)!=ESP_OK)fram_errors++;}
+   can_native_tick();
+   if(diag||status_requested){
+   ESP_LOGI(TAG,"Peripheral status: ADC=%d FRAM=%d trips=%d",adc_ok,fram,trip_ok);
    ESP_LOGI(TAG,"ADC V: A0=%.4f A1=%.4f A2=%.4f A3=%.4f errors=%u",volts[0],volts[1],volts[2],volts[3],adc_errors);
    ESP_LOGI(TAG,"GPS bytes=%llu good=%llu bad=%llu speed_valid=%d mph=%.2f fix=%d sats=%u HDOP=%.2f lat=%.6f lon=%.6f",(unsigned long long)gps.bytes,(unsigned long long)gps.good,(unsigned long long)gps.bad,gps_speed_valid(&gps,now),gps_speed_valid(&gps,now)?gps.mph:NAN,gps_position_valid(&gps,now),gps.satellites,gps.hdop,gps_position_valid(&gps,now)?gps.latitude:NAN,gps_position_valid(&gps,now)?gps.longitude:NAN);
    if(trip_ok){totals_t a=trips_value(&trips,0,&totals),b=trips_value(&trips,1,&totals);ESP_LOGI(TAG,"SIM trips A=%.4f B=%.4f miles",a.distance_mm/1609344.0,b.distance_mm/1609344.0);}
    ESP_LOGI(TAG,"FRAM write errors=%u",fram_errors);
    can_native_report();
+   status_requested=false;
+   }
   }
   vTaskDelay(pdMS_TO_TICKS(10)>0?pdMS_TO_TICKS(10):1);
  }
