@@ -65,3 +65,18 @@ totals_t trips_value(const trips_t *t,unsigned index,const totals_t *current){
  out.fuel_ul=diff(current->fuel_ul,b->fuel_ul);
  out.engine_ms=diff(current->engine_ms,b->engine_ms);return out;
 }
+
+esp_err_t trips_recover(trips_t *t,const totals_t *current){
+ if(!dev||!t||!current)return ESP_ERR_INVALID_STATE;
+ // Re-read both slots; never overwrite a valid record or proceed on I/O failure.
+ record_t a,b;esp_err_t e=read_slot(0,&a);if(e!=ESP_OK)return e;
+ e=read_slot(1,&b);if(e!=ESP_OK)return e;
+ if(valid(&a)||valid(&b))return ESP_ERR_INVALID_STATE;
+ trips_t next={0};next.baseline[0]=next.baseline[1]=*current;
+ seq=0;ready=true;
+ e=trips_save(&next);if(e!=ESP_OK){ready=false;return e;}
+ *t=next;
+ e=trips_save(&next);
+ if(e!=ESP_OK){ready=false;return e;}
+ return ESP_OK;
+}
