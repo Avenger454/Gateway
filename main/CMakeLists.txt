@@ -1,1 +1,1 @@
-idf_component_register(SRCS "main.c" "vehicle.c" "storage.c" "adc.c" "gps.c" "trips.c" "can_native.c" "serial_cmd.c" INCLUDE_DIRS "." REQUIRES esp_app_format esp_driver_twai esp_driver_i2c esp_driver_spi esp_driver_uart esp_driver_gpio driver esp_timer nvs_flash)
+idf_component_register(SRCS "main.c" "vehicle.c" "storage.c" "adc.c" "gps.c" "trips.c" "can_native.c" "serial_cmd.c" INCLUDE_DIRS "." REQUIRES esp_driver_usb_serial_jtag vfs esp_app_format esp_driver_twai esp_driver_i2c esp_driver_spi esp_driver_uart esp_driver_gpio driver esp_timer nvs_flash)
