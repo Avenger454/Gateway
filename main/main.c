@@ -16,7 +16,7 @@
 #include "esp_app_desc.h"
 #include "serial_cmd.h"
 #define TAG "gateway"
-static bool diag=true,status_requested;
+static bool diag=false,status_requested;
 static void command(const char *s){
  if(!strcmp(s,"help"))puts("help | version | status | can status | can log on/off | diag on/off");
  else if(!strcmp(s,"version"))printf("Firmware %s\n",esp_app_get_description()->version);
@@ -46,6 +46,7 @@ void app_main(void){
  const fuel_config_t cfg={60,43.5,6.2};
  const vehicle_t v={.rpm=2200,.pw_ms=3.5,.dead_ms=1,.rail_gauge_psi=43.5,.map_abs_psi=14.7,.baro_abs_psi=14.7,.mph=65,.valid=true};
  gps_t gps={0};double volts[4]={NAN,NAN,NAN,NAN};unsigned adc_errors=0,fram_errors=0,channel=0;
+ can_native_set_log(false);
  serial_cmd_init();
  int64_t last=esp_timer_get_time(),last_adc=last;
  while(1){
