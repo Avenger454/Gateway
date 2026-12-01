@@ -1,0 +1,41 @@
+#include "can_native.h"
+#include "can_config.h"
+#include "driver/twai.h"
+#include "esp_log.h"
+#include <stdint.h>
+#include <stdio.h>
+static const char *TAG="native_can";
+static bool ready;
+static uint64_t frames,extended,rtr;
+static unsigned shown;
+static bool log_frames=true;
+void can_native_set_log(bool enabled){log_frames=enabled;}
+void can_native_tick(void){shown=0;}
+esp_err_t can_native_init(void){
+ if(!CAN_TWAI_ENABLED)return ESP_ERR_NOT_SUPPORTED;
+ twai_general_config_t g=TWAI_GENERAL_CONFIG_DEFAULT(CAN_TWAI_TX,CAN_TWAI_RX,TWAI_MODE_LISTEN_ONLY);
+ g.tx_queue_len=0;g.rx_queue_len=128;
+ twai_timing_config_t t=TWAI_TIMING_CONFIG_500KBITS();
+ twai_filter_config_t f=TWAI_FILTER_CONFIG_ACCEPT_ALL();
+ esp_err_t e=twai_driver_install(&g,&t,&f);
+ if(e!=ESP_OK)return e;
+ e=twai_start();if(e!=ESP_OK){twai_driver_uninstall();return e;}
+ ready=true;ESP_LOGI(TAG,"TWAI listen-only 500 kbps TX=%d RX=%d",CAN_TWAI_TX,CAN_TWAI_RX);return ESP_OK;
+}
+void can_native_poll(void){
+ if(!ready)return;
+ twai_message_t m;
+ for(unsigned i=0;i<128&&twai_receive(&m,0)==ESP_OK;i++){
+  frames++;if(m.extd)extended++;if(m.rtr)rtr++;
+  if(log_frames&&shown<5){
+   char data[25]={0};unsigned len=m.data_length_code>8?8:m.data_length_code;
+   if(!m.rtr)for(unsigned j=0;j<len;j++)snprintf(data+3*j,sizeof(data)-3*j,"%02X ",m.data[j]);
+   ESP_LOGI(TAG,"RX %s ID=%08lX DLC=%u %s%s",m.extd?"EXT":"STD",(unsigned long)m.identifier,(unsigned)m.data_length_code,m.rtr?"RTR ":"",data);shown++;
+  }
+ }
+}
+void can_native_report(void){
+ if(!ready){ESP_LOGW(TAG,"CAN not initialized");return;}
+ twai_status_info_t s;
+ if(twai_get_status_info(&s)==ESP_OK)ESP_LOGI(TAG,"frames=%llu ext=%llu rtr=%llu queued=%lu missed=%lu overrun=%lu bus_errors=%lu REC=%lu TEC=%lu state=%d",(unsigned long long)frames,(unsigned long long)extended,(unsigned long long)rtr,(unsigned long)s.msgs_to_rx,(unsigned long)s.rx_missed_count,(unsigned long)s.rx_overrun_count,(unsigned long)s.bus_error_count,(unsigned long)s.rx_error_counter,(unsigned long)s.tx_error_counter,(int)s.state);
+}
