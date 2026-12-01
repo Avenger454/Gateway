@@ -4,6 +4,7 @@
 #include "gps.h"
 #include "trips.h"
 #include "can_config.h"
+#include "can_native.h"
 #include "esp_log.h"
 #include "esp_timer.h"
 #include "freertos/FreeRTOS.h"
@@ -24,12 +25,14 @@ void app_main(void){
  e=adc_init(bus);bool adc_ok=e==ESP_OK;ESP_LOGI(TAG,"ADS1115 init: %s",esp_err_to_name(e));
  uart_config_t uart={.baud_rate=9600,.data_bits=UART_DATA_8_BITS,.parity=UART_PARITY_DISABLE,.stop_bits=UART_STOP_BITS_1,.flow_ctrl=UART_HW_FLOWCTRL_DISABLE,.source_clk=UART_SCLK_DEFAULT};
  ESP_ERROR_CHECK(uart_param_config(UART_NUM_1,&uart));ESP_ERROR_CHECK(uart_set_pin(UART_NUM_1,17,18,UART_PIN_NO_CHANGE,UART_PIN_NO_CHANGE));ESP_ERROR_CHECK(uart_driver_install(UART_NUM_1,4096,0,0,NULL,0));
- ESP_LOGW(TAG,"BENCH SIMULATION ONLY: CAN disabled; GPS and ADC live, mileage simulated");
+ e=can_native_init();ESP_LOGI(TAG,"Native CAN init: %s",esp_err_to_name(e));
+ ESP_LOGW(TAG,"BENCH SIMULATION ONLY: native CAN listen-only; MCP2515 disabled; mileage simulated");
  const fuel_config_t cfg={60,43.5,6.2};
  const vehicle_t v={.rpm=2200,.pw_ms=3.5,.dead_ms=1,.rail_gauge_psi=43.5,.map_abs_psi=14.7,.baro_abs_psi=14.7,.mph=65,.valid=true};
  gps_t gps={0};double volts[4]={NAN,NAN,NAN,NAN};unsigned adc_errors=0,fram_errors=0,channel=0;
  int64_t last=esp_timer_get_time(),last_adc=last;
  while(1){
+  can_native_poll();
   uint8_t buf[256];int n;int64_t now=esp_timer_get_time();
   while((n=uart_read_bytes(UART_NUM_1,buf,sizeof(buf),0))>0)gps_feed(&gps,buf,n,esp_timer_get_time());
   if(adc_ok&&now-last_adc>=25000){last_adc=now;e=adc_read(channel,&volts[channel]);if(e!=ESP_OK){volts[channel]=NAN;adc_errors++;}channel=(channel+1)%4;}
@@ -41,6 +44,7 @@ void app_main(void){
    ESP_LOGI(TAG,"GPS bytes=%llu good=%llu bad=%llu speed_valid=%d mph=%.2f fix=%d sats=%u HDOP=%.2f lat=%.6f lon=%.6f",(unsigned long long)gps.bytes,(unsigned long long)gps.good,(unsigned long long)gps.bad,gps_speed_valid(&gps,now),gps_speed_valid(&gps,now)?gps.mph:NAN,gps_position_valid(&gps,now),gps.satellites,gps.hdop,gps_position_valid(&gps,now)?gps.latitude:NAN,gps_position_valid(&gps,now)?gps.longitude:NAN);
    if(trip_ok){totals_t a=trips_value(&trips,0,&totals),b=trips_value(&trips,1,&totals);ESP_LOGI(TAG,"SIM trips A=%.4f B=%.4f miles",a.distance_mm/1609344.0,b.distance_mm/1609344.0);}
    ESP_LOGI(TAG,"FRAM write errors=%u",fram_errors);
+   can_native_report();
   }
   vTaskDelay(pdMS_TO_TICKS(10)>0?pdMS_TO_TICKS(10):1);
  }
