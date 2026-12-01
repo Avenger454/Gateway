@@ -21,6 +21,7 @@ static bool diag=false,status_requested;
 static totals_t totals;
 static trips_t trips;
 static bool fram,trip_ok,settings_ok,can_ok;
+static esp_err_t trip_load_error=ESP_ERR_INVALID_STATE;
 static unsigned active_rate=500,saved_rate=500;
 static void config_report(void){
  printf("CAN active=%u kbps running=%d saved=%u kbps FRAM config=%s reboot_required=%d\n",active_rate,can_ok,saved_rate,settings_ok?"OK":"unavailable",active_rate!=saved_rate);
@@ -37,7 +38,7 @@ static void reset_trip(unsigned i){
  else printf("ERR trip reset: %s\n",esp_err_to_name(e));
 }
 static void command(const char *s){
- if(!strcmp(s,"help"))puts("help | version | status | can status | can log on/off | diag on/off | config | can bitrate 125/250/500/1000 | trip status | trip reset a/b");
+ if(!strcmp(s,"help"))puts("help | version | status | can status | can log on/off | diag on/off | config | can bitrate 125/250/500/1000 | trip status | trip reset a/b | trip recover confirm");
  else if(!strcmp(s,"version"))printf("Firmware %s\n",esp_app_get_description()->version);
  else if(!strcmp(s,"status"))status_requested=true;
  else if(!strcmp(s,"can status"))can_native_report();
@@ -55,6 +56,13 @@ static void command(const char *s){
   else printf("ERR configuration save: %s\n",esp_err_to_name(e));
  }
  else if(!strcmp(s,"trip status"))trip_report();
+ else if(!strcmp(s,"trip recover confirm")){
+  if(!fram||trip_ok||trip_load_error!=ESP_ERR_INVALID_CRC){puts("ERR recovery requires invalid trip CRC and available odometer");return;}
+  esp_err_t e=storage_save(&totals);
+  if(e==ESP_OK)e=trips_recover(&trips,&totals);
+  if(e==ESP_OK){trip_ok=true;trip_load_error=ESP_OK;puts("OK both SIM trips recovered");}
+  else printf("ERR recovery: %s; reboot and check status\n",esp_err_to_name(e));
+ }
  else if(!strcmp(s,"trip reset a"))reset_trip(0);
  else if(!strcmp(s,"trip reset b"))reset_trip(1);
  else puts("ERR unknown command; type help");
@@ -68,7 +76,7 @@ void app_main(void){
  if(e==ESP_OK)e=storage_init(bus);
  if(e==ESP_OK){e=storage_load(&totals);fram=e==ESP_OK||e==ESP_ERR_NOT_FOUND;}
  ESP_LOGI(TAG,"Bench FRAM load: %s",esp_err_to_name(e));
- if(fram){e=trips_init(bus);if(e==ESP_OK)e=trips_load(&trips,&totals);trip_ok=e==ESP_OK;ESP_LOGI(TAG,"Bench trips load: %s",esp_err_to_name(e));}
+ if(fram){e=trips_init(bus);if(e==ESP_OK)e=trips_load(&trips,&totals);trip_load_error=e;trip_ok=e==ESP_OK;ESP_LOGI(TAG,"Bench trips load: %s",esp_err_to_name(e));}
  e=adc_init(bus);bool adc_ok=e==ESP_OK;ESP_LOGI(TAG,"ADS1115 init: %s",esp_err_to_name(e));
  uart_config_t uart={.baud_rate=9600,.data_bits=UART_DATA_8_BITS,.parity=UART_PARITY_DISABLE,.stop_bits=UART_STOP_BITS_1,.flow_ctrl=UART_HW_FLOWCTRL_DISABLE,.source_clk=UART_SCLK_DEFAULT};
  ESP_ERROR_CHECK(uart_param_config(UART_NUM_1,&uart));ESP_ERROR_CHECK(uart_set_pin(UART_NUM_1,17,18,UART_PIN_NO_CHANGE,UART_PIN_NO_CHANGE));ESP_ERROR_CHECK(uart_driver_install(UART_NUM_1,4096,0,0,NULL,0));
