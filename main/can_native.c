@@ -11,16 +11,23 @@ static unsigned shown;
 static bool log_frames=true;
 void can_native_set_log(bool enabled){log_frames=enabled;}
 void can_native_tick(void){shown=0;}
-esp_err_t can_native_init(void){
+esp_err_t can_native_init(unsigned rate){
  if(!CAN_TWAI_ENABLED)return ESP_ERR_NOT_SUPPORTED;
  twai_general_config_t g=TWAI_GENERAL_CONFIG_DEFAULT(CAN_TWAI_TX,CAN_TWAI_RX,TWAI_MODE_LISTEN_ONLY);
  g.tx_queue_len=0;g.rx_queue_len=128;
- twai_timing_config_t t=TWAI_TIMING_CONFIG_500KBITS();
+ twai_timing_config_t t;
+ switch(rate){
+ case 125:t=(twai_timing_config_t)TWAI_TIMING_CONFIG_125KBITS();break;
+ case 250:t=(twai_timing_config_t)TWAI_TIMING_CONFIG_250KBITS();break;
+ case 500:t=(twai_timing_config_t)TWAI_TIMING_CONFIG_500KBITS();break;
+ case 1000:t=(twai_timing_config_t)TWAI_TIMING_CONFIG_1MBITS();break;
+ default:return ESP_ERR_INVALID_ARG;
+ }
  twai_filter_config_t f=TWAI_FILTER_CONFIG_ACCEPT_ALL();
  esp_err_t e=twai_driver_install(&g,&t,&f);
  if(e!=ESP_OK)return e;
  e=twai_start();if(e!=ESP_OK){twai_driver_uninstall();return e;}
- ready=true;ESP_LOGI(TAG,"TWAI listen-only 500 kbps TX=%d RX=%d",CAN_TWAI_TX,CAN_TWAI_RX);return ESP_OK;
+ ready=true;ESP_LOGI(TAG,"TWAI listen-only %u kbps TX=%d RX=%d",rate,CAN_TWAI_TX,CAN_TWAI_RX);return ESP_OK;
 }
 void can_native_poll(void){
  if(!ready)return;
