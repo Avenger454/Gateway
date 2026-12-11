@@ -5,6 +5,7 @@
 #include "trips.h"
 #include "can_config.h"
 #include "can_native.h"
+#include "can_mcp.h"
 #include "esp_log.h"
 #include "esp_timer.h"
 #include "freertos/FreeRTOS.h"
@@ -38,9 +39,13 @@ static void reset_trip(unsigned i){
  else printf("ERR trip reset: %s\n",esp_err_to_name(e));
 }
 static void command(const char *s){
- if(!strcmp(s,"help"))puts("help | version | status | can status | can log on/off | diag on/off | config | can bitrate 125/250/500/1000 | trip status | trip reset a/b | trip recover confirm");
+ if(!strcmp(s,"help"))puts("help | version | status | can status | can log on/off | can2 status | can2 regs | can2 log on/off | diag on/off | config | can bitrate 125/250/500/1000 | trip status | trip reset a/b | trip recover confirm");
  else if(!strcmp(s,"version"))printf("Firmware %s\n",esp_app_get_description()->version);
  else if(!strcmp(s,"status"))status_requested=true;
+ else if(!strcmp(s,"can2 status"))can_mcp_report();
+ else if(!strcmp(s,"can2 regs"))can_mcp_regs();
+ else if(!strcmp(s,"can2 log on")){can_mcp_set_log(true);puts("OK CAN2 log on");}
+ else if(!strcmp(s,"can2 log off")){can_mcp_set_log(false);puts("OK CAN2 log off");}
  else if(!strcmp(s,"can status"))can_native_report();
  else if(!strcmp(s,"can log on")){can_native_set_log(true);puts("OK CAN log on");}
  else if(!strcmp(s,"can log off")){can_native_set_log(false);puts("OK CAN log off");}
@@ -83,7 +88,8 @@ void app_main(void){
  e=settings_load(bus,&saved_rate);settings_ok=e==ESP_OK;active_rate=saved_rate;
  ESP_LOGI(TAG,"FRAM configuration: %s; CAN rate=%u",esp_err_to_name(e),active_rate);
  e=can_native_init(active_rate);can_ok=e==ESP_OK;ESP_LOGI(TAG,"Native CAN init: %s",esp_err_to_name(e));
- ESP_LOGW(TAG,"BENCH SIMULATION ONLY: native CAN listen-only; MCP2515 disabled; mileage simulated");
+ e=can_mcp_init();ESP_LOGI(TAG,"MCP2515 init: %s",esp_err_to_name(e));
+ ESP_LOGW(TAG,"BENCH SIMULATION ONLY: both CAN interfaces listen-only; mileage simulated");
  const fuel_config_t cfg={60,43.5,6.2};
  const vehicle_t v={.rpm=2200,.pw_ms=3.5,.dead_ms=1,.rail_gauge_psi=43.5,.map_abs_psi=14.7,.baro_abs_psi=14.7,.mph=65,.valid=true};
  gps_t gps={0};double volts[4]={NAN,NAN,NAN,NAN};unsigned adc_errors=0,fram_errors=0,channel=0;
@@ -93,6 +99,7 @@ void app_main(void){
  while(1){
   serial_cmd_poll(command);
   can_native_poll();
+  can_mcp_poll();
   uint8_t buf[256];int n;int64_t now=esp_timer_get_time();
   while((n=uart_read_bytes(UART_NUM_1,buf,sizeof(buf),0))>0)gps_feed(&gps,buf,n,esp_timer_get_time());
   if(adc_ok&&now-last_adc>=25000){last_adc=now;e=adc_read(channel,&volts[channel]);if(e!=ESP_OK){volts[channel]=NAN;adc_errors++;}channel=(channel+1)%4;}
@@ -108,6 +115,7 @@ void app_main(void){
    if(trip_ok){totals_t a=trips_value(&trips,0,&totals),b=trips_value(&trips,1,&totals);ESP_LOGI(TAG,"SIM trips A=%.4f B=%.4f miles",a.distance_mm/1609344.0,b.distance_mm/1609344.0);}
    ESP_LOGI(TAG,"FRAM write errors=%u",fram_errors);
    can_native_report();
+   can_mcp_report();
    config_report();
    status_requested=false;
    }
