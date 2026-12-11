@@ -39,9 +39,12 @@ static void reset_trip(unsigned i){
  else printf("ERR trip reset: %s\n",esp_err_to_name(e));
 }
 static void command(const char *s){
- if(!strcmp(s,"help"))puts("help | version | status | can status | can log on/off | can2 status | can2 regs | can2 log on/off | can2 test | can2 reset | can2 raw | can2 pins | can2 gpio test | diag on/off | config | can bitrate 125/250/500/1000 | trip status | trip reset a/b | trip recover confirm");
+ if(!strcmp(s,"help"))puts("help | version | status | can status | can log on/off | can2 status | can2 regs | can2 log on/off | can2 test | can2 reset | can2 raw | can2 pins | can2 gpio test | can2 spi hw/sw | can2 repeat | diag on/off | config | can bitrate 125/250/500/1000 | trip status | trip reset a/b | trip recover confirm");
  else if(!strcmp(s,"version"))printf("Firmware %s\n",esp_app_get_description()->version);
  else if(!strcmp(s,"status"))status_requested=true;
+ else if(!strcmp(s,"can2 spi hw"))can_mcp_select(false);
+ else if(!strcmp(s,"can2 spi sw"))can_mcp_select(true);
+ else if(!strcmp(s,"can2 repeat"))can_mcp_repeat();
  else if(!strcmp(s,"can2 test")||!strcmp(s,"can2 reset"))can_mcp_test();
  else if(!strcmp(s,"can2 raw"))can_mcp_raw();
  else if(!strcmp(s,"can2 pins"))can_mcp_pins();
