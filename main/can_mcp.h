@@ -6,3 +6,8 @@ void can_mcp_poll(void);
 void can_mcp_report(void);
 void can_mcp_regs(void);
 void can_mcp_set_log(bool enabled);
+
+void can_mcp_test(void);
+void can_mcp_raw(void);
+void can_mcp_pins(void);
+void can_mcp_gpio_test(void);
