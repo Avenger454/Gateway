@@ -11,3 +11,6 @@ void can_mcp_test(void);
 void can_mcp_raw(void);
 void can_mcp_pins(void);
 void can_mcp_gpio_test(void);
+
+void can_mcp_select(bool software);
+void can_mcp_repeat(void);
