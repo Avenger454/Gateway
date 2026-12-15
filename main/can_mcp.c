@@ -15,6 +15,10 @@ static spi_device_handle_t dev;
 static bool raw, soft, transport_ok;
 typedef struct { bool ready,logging; unsigned hw_pass,hw_fail,sw_pass,sw_fail,errors,frames,extended,remote,overruns,logged; int64_t log_epoch,last_tick; unsigned last_frames,invalid_reads; double fps,peak_fps; } channel_t;
 static channel_t channels[2];
+static uint64_t service_sum[2],service_count[2];
+static int64_t service_last[2],service_max[2];
+static unsigned overflow0[2],overflow1[2];
+static unsigned first_channel;
 static unsigned active;
 static unsigned rates[2]={500,500};
 static bool rate_valid(unsigned r){return r==125||r==250||r==500||r==1000;}
@@ -24,7 +28,7 @@ esp_err_t can_mcp_set_rates(unsigned rate2,unsigned rate3){if(!rate_valid(rate2)
 #define IRQ (active?CAN_SPI_INT1:CAN_SPI_INT)
 void can_mcp_channel(unsigned channel){if(channel<2)active=channel;}
 static unsigned gap_us=100;
-static unsigned spi_khz=100;
+static unsigned spi_khz=250;
 
 static int test_step=-1;
 static int64_t test_due;
@@ -166,7 +170,11 @@ static void poll_channel(void){
   int pin=test_pins[test_step/2],level=test_step%2;
   gpio_set_level(pin,level);printf("GPIO%d = %d for 5 seconds\n",pin,level);test_step++;test_due=esp_timer_get_time()+5000000;return;
  }
- if(!C.ready||soft)return; // software transport is diagnostic only; no continuous polling
+ if(!C.ready||soft)return;
+ int64_t service_now=esp_timer_get_time();
+ if(service_last[active]){int64_t dt=service_now-service_last[active];service_sum[active]+=dt;service_count[active]++;if(dt>service_max[active])service_max[active]=dt;}
+ service_last[active]=service_now;
+ if(gpio_get_level(IRQ))return;
  for(unsigned i=0;i<8;i++){
   uint8_t f;if(read_regs(0x2c,&f,1)!=ESP_OK)return;
   if(f==0xff){C.invalid_reads++;break;}
@@ -186,7 +194,7 @@ static void poll_channel(void){
  }
  uint8_t e;if(read_regs(0x2d,&e,1)==ESP_OK&&(e&0xc0)){
   uint8_t confirm;
-  if(read_regs(0x2d,&confirm,1)==ESP_OK&&confirm!=0xff&&(confirm&e&0xc0)){C.overruns++;modify(0x2d,confirm&e&0xc0,0);}
+  if(read_regs(0x2d,&confirm,1)==ESP_OK&&confirm!=0xff&&(confirm&e&0xc0)){uint8_t flags=confirm&e&0xc0;if(modify(0x2d,flags,0)==ESP_OK){C.overruns++;if(flags&0x40)overflow0[active]++;if(flags&0x80)overflow1[active]++;}}
   else C.invalid_reads++;
  }
 }
@@ -201,6 +209,7 @@ void can_mcp_report(void){
  printf("CAN%u SPI=%s hw_pass=%u hw_fail=%u sw_pass=%u sw_fail=%u\n",active+2,soft?"software":"hardware",C.hw_pass,C.hw_fail,C.sw_pass,C.sw_fail);
  printf("CAN%u rate=%u kbps ready=%d frames=%u ext=%u rtr=%u overflow_events=%u spi_errors=%u",active+2,rates[active],C.ready,C.frames,C.extended,C.remote,C.overruns,C.errors);
  printf(" fps=%.1f peak_fps=%.1f suspect_reads=%u",C.fps,C.peak_fps,C.invalid_reads);
+ printf(" RXB0_overflow=%u RXB1_overflow=%u service_avg_us=%.1f service_max_us=%lld",overflow0[active],overflow1[active],service_count[active]?(double)service_sum[active]/service_count[active]:0.0,(long long)service_max[active]);
  if(C.ready){uint8_t mode,e,counts[2];if(read_regs(0x0e,&mode,1)==ESP_OK&&read_regs(0x2d,&e,1)==ESP_OK)printf(" mode=0x%02X EFLG=0x%02X INT=%d",mode&0xe0,e,gpio_get_level(IRQ));
  if(read_regs(0x1c,counts,2)==ESP_OK)printf(" TEC=%u REC=%u",counts[0],counts[1]);}
  puts("");
@@ -267,7 +276,7 @@ void can_mcp_patterns(bool reverse){
  e=attempt();printf("Restore: %s\n",esp_err_to_name(e));
 }
 
-void can_mcp_poll(void){unsigned previous=active;active=0;bool testing=test_step>=0;poll_channel();if(!testing){active=1;poll_channel();}active=previous;}
+void can_mcp_poll(void){unsigned previous=active;bool testing=test_step>=0;active=testing?0:first_channel;poll_channel();if(!testing){active=1-first_channel;poll_channel();first_channel^=1;}active=previous;}
 void can_mcp_report_all(void){unsigned previous=active;active=0;can_mcp_report();active=1;can_mcp_report();active=previous;}
 
 void can_mcp_tick(void){
