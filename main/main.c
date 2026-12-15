@@ -29,9 +29,11 @@ static bool fram,trip_ok,settings_ok,can_ok;
 static esp_err_t trip_load_error=ESP_ERR_INVALID_STATE;
 static unsigned active_rate=500,saved_rate=500;
 static unsigned mcp_active[2]={500,500},mcp_saved[2]={500,500};
-static bool mcp_settings_ok;
+static bool mcp_settings_ok,timing_settings_ok;
+static unsigned saved_profile,saved_sjw;
 static void config_report(void){
  printf("CAN active=%u kbps running=%d saved=%u kbps FRAM config=%s reboot_required=%d\n",active_rate,can_ok,saved_rate,settings_ok?"OK":"unavailable",active_rate!=saved_rate);
+ printf("CAN1 timing saved profile=%u sjw_override=%u FRAM=%s\n",saved_profile,saved_sjw,timing_settings_ok?"OK":"unavailable");
  for(unsigned i=0;i<2;i++)printf("CAN%u active=%u kbps saved=%u kbps FRAM config=%s reboot_required=%d\n",i+2,mcp_active[i],mcp_saved[i],mcp_settings_ok?"OK":"unavailable",mcp_active[i]!=mcp_saved[i]);
 }
 static void trip_report(void){
@@ -61,7 +63,7 @@ static void command_impl(const char *s){
  }
  char can_alias[96];
  if(!strncmp(s,"can3 ",5)){snprintf(can_alias,sizeof(can_alias),"can2 %s",s+5);s=can_alias;}
- if(!strcmp(s,"help"))puts("help | version | status | can status | can timing | can timing default/75/85/875 | can sjw 0/1/2/3/4 | can all | can poll 1/2/5/10/status | can log on/off | can2/can3 status (same commands) | can2 regs | can2 log on/off | can2 test | can2 reset | can2 raw | can2 pins | can2 gpio test | can2 spi hw/sw | can2 spi 100/250/500/1000 | can2 repeat | can2 patterns | can2 patterns reverse | can2 gap 0/10/25/50/100/1000/10000 | can bench on/off | can stats clear | can2 bench on/off | can2 stats clear | can2 buffer rx0/alternate | diag on/off | config | can/can2/can3 bitrate 125/250/500/1000 | trip status | trip reset a/b | trip recover confirm");
+ if(!strcmp(s,"help"))puts("help | version | status | can status | can timing | can timing default/75/85/875 | can timing save | can timing factory | can sjw 0/1/2/3/4 | can all | can poll 1/2/5/10/status | can log on/off | can2/can3 status (same commands) | can2 regs | can2 log on/off | can2 test | can2 reset | can2 raw | can2 pins | can2 gpio test | can2 spi hw/sw | can2 spi 100/250/500/1000 | can2 repeat | can2 patterns | can2 patterns reverse | can2 gap 0/10/25/50/100/1000/10000 | can bench on/off | can stats clear | can2 bench on/off | can2 stats clear | can2 buffer rx0/alternate | diag on/off | config | can/can2/can3 bitrate 125/250/500/1000 | trip status | trip reset a/b | trip recover confirm");
  else if(!strcmp(s,"version"))printf("Firmware %s\n",esp_app_get_description()->version);
  else if(!strcmp(s,"status"))status_requested=true;
  else if(!strcmp(s,"can2 spi 100"))can_mcp_speed(100);
@@ -101,6 +103,14 @@ static void command_impl(const char *s){
  }
  else if(!strcmp(s,"mcp report"))can_mcp_report_all();
  else if(!strcmp(s,"can timing"))can_native_timing_report();
+ else if(!strcmp(s,"can timing save")){
+  if(!timing_settings_ok||!can_native_ready()){puts("ERR timing storage or CAN unavailable");return;}
+  unsigned p=can_native_profile(),j=can_native_sjw_override();esp_err_t e=settings_save_timing(p,j);
+  if(e==ESP_OK){saved_profile=p;saved_sjw=j;}printf("Timing save: %s\n",esp_err_to_name(e));config_report();
+ }
+ else if(!strcmp(s,"can timing factory")){
+  esp_err_t e=can_native_retime(active_rate,0,active_rate==500?2:0);can_ok=can_native_ready();printf("Factory timing (temporary): %s\n",esp_err_to_name(e));can_native_timing_report();
+ }
  else if(!strncmp(s,"can timing ",11)||!strncmp(s,"can sjw ",8)){
   unsigned p=can_native_profile(),j=can_native_sjw_override();
   if(!strncmp(s,"can timing ",11)){const char *v=s+11;if(!strcmp(v,"default"))p=0;else if(!strcmp(v,"75"))p=75;else if(!strcmp(v,"85"))p=85;else if(!strcmp(v,"875"))p=875;else{puts("ERR timing default/75/85/875");return;}j=0;}
@@ -176,7 +186,11 @@ void app_main(void){
  ESP_ERROR_CHECK(uart_param_config(UART_NUM_1,&uart));ESP_ERROR_CHECK(uart_set_pin(UART_NUM_1,17,18,UART_PIN_NO_CHANGE,UART_PIN_NO_CHANGE));ESP_ERROR_CHECK(uart_driver_install(UART_NUM_1,4096,0,0,NULL,0));
  e=settings_load(bus,&saved_rate);settings_ok=e==ESP_OK;active_rate=saved_rate;
  ESP_LOGI(TAG,"FRAM configuration: %s; CAN rate=%u",esp_err_to_name(e),active_rate);
- e=can_native_init(active_rate);can_ok=e==ESP_OK;ESP_LOGI(TAG,"Native CAN init: %s",esp_err_to_name(e));
+ e=settings_load_timing(&saved_profile,&saved_sjw);timing_settings_ok=e==ESP_OK;
+ ESP_LOGI(TAG,"Native timing storage: %s",esp_err_to_name(e));
+ e=can_native_retime(active_rate,saved_profile,saved_sjw);
+ if(e!=ESP_OK){ESP_LOGW(TAG,"Saved timing incompatible; using default");e=can_native_retime(active_rate,0,0);}
+ can_ok=e==ESP_OK;ESP_LOGI(TAG,"Native CAN init: %s",esp_err_to_name(e));
  e=settings_load_mcp(bus,mcp_saved);mcp_settings_ok=e==ESP_OK;
  mcp_active[0]=mcp_saved[0];mcp_active[1]=mcp_saved[1];
  ESP_LOGI(TAG,"FRAM MCP configuration: %s; CAN2=%u CAN3=%u",esp_err_to_name(e),mcp_active[0],mcp_active[1]);
