@@ -33,14 +33,15 @@ esp_err_t can_native_init(unsigned rate){
  default:return ESP_ERR_INVALID_ARG;
  }
  if(profile){
-  unsigned tq=20;
-  unsigned seg2=profile==75?5:profile==85?3:profile==875?2:4;
-  if(profile==875)tq=16;
-  // ESP32-S3 TWAI APB clock is 80 MHz; BRP must be even.
-  unsigned brp=80000/(rate*tq);
-  if(80000%(rate*tq)||brp<2||brp>128||(brp&1)||tq-1-seg2>16)return ESP_ERR_INVALID_ARG;
-  t.brp=brp;t.tseg_1=tq-1-seg2;t.tseg_2=seg2;t.sjw=1;
+  // Keep SDK automatic prescaler and the preset total TQ.
+  unsigned tq=1+t.tseg_1+t.tseg_2;
+  unsigned target=profile==875?875:profile*10;
+  unsigned sample=(tq*target+500)/1000;
+  if(sample<2||sample>=tq||sample-1>16||tq-sample>8)return ESP_ERR_INVALID_ARG;
+  t.tseg_1=sample-1;t.tseg_2=tq-sample;
  }
+ if(rate==500&&profile==0&&sjw_override==0)t.sjw=4;
+ if(t.sjw>t.tseg_2)t.sjw=t.tseg_2;
  if(sjw_override){if(sjw_override>t.tseg_2)return ESP_ERR_INVALID_ARG;t.sjw=sjw_override;}
  twai_filter_config_t f=TWAI_FILTER_CONFIG_ACCEPT_ALL();
  esp_err_t e=twai_driver_install(&g,&t,&f);
@@ -81,7 +82,6 @@ void can_native_timing_report(void){
 esp_err_t can_native_retime(unsigned rate,unsigned next_profile,unsigned next_sjw){
  if(next_profile!=0&&next_profile!=75&&next_profile!=85&&next_profile!=875)return ESP_ERR_INVALID_ARG;
  if(next_sjw>4)return ESP_ERR_INVALID_ARG;
- if(next_profile){unsigned tq=next_profile==875?16:20;unsigned seg2=next_profile==75?5:next_profile==85?3:2;unsigned brp=80000/(rate*tq);if(80000%(rate*tq)||brp<2||brp>128||(brp&1)||next_sjw>seg2)return ESP_ERR_INVALID_ARG;}
  unsigned old_profile=profile,old_sjw=sjw_override;
  if(ready){esp_err_t e=twai_stop();if(e!=ESP_OK)return e;ready=false;}
  if(installed){esp_err_t e=twai_driver_uninstall();if(e!=ESP_OK)return e;installed=false;}
