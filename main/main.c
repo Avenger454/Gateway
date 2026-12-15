@@ -39,7 +39,10 @@ static void reset_trip(unsigned i){
  else printf("ERR trip reset: %s\n",esp_err_to_name(e));
 }
 static void command(const char *s){
- if(!strcmp(s,"help"))puts("help | version | status | can status | can log on/off | can2 status | can2 regs | can2 log on/off | can2 test | can2 reset | can2 raw | can2 pins | can2 gpio test | can2 spi hw/sw | can2 repeat | can2 patterns | can2 patterns reverse | can2 gap 0/100/1000/10000 | diag on/off | config | can bitrate 125/250/500/1000 | trip status | trip reset a/b | trip recover confirm");
+ can_mcp_channel(!strncmp(s,"can3 ",5)?1:0);
+ char can_alias[96];
+ if(!strncmp(s,"can3 ",5)){snprintf(can_alias,sizeof(can_alias),"can2 %s",s+5);s=can_alias;}
+ if(!strcmp(s,"help"))puts("help | version | status | can status | can log on/off | can2/can3 status (same commands) | can2 regs | can2 log on/off | can2 test | can2 reset | can2 raw | can2 pins | can2 gpio test | can2 spi hw/sw | can2 repeat | can2 patterns | can2 patterns reverse | can2 gap 0/100/1000/10000 | diag on/off | config | can bitrate 125/250/500/1000 | trip status | trip reset a/b | trip recover confirm");
  else if(!strcmp(s,"version"))printf("Firmware %s\n",esp_app_get_description()->version);
  else if(!strcmp(s,"status"))status_requested=true;
  else if(!strcmp(s,"can2 spi hw"))can_mcp_select(false);
@@ -103,7 +106,7 @@ void app_main(void){
  ESP_LOGI(TAG,"FRAM configuration: %s; CAN rate=%u",esp_err_to_name(e),active_rate);
  e=can_native_init(active_rate);can_ok=e==ESP_OK;ESP_LOGI(TAG,"Native CAN init: %s",esp_err_to_name(e));
  e=can_mcp_init();ESP_LOGI(TAG,"MCP2515 init: %s",esp_err_to_name(e));
- ESP_LOGW(TAG,"BENCH SIMULATION ONLY: both CAN interfaces listen-only; mileage simulated");
+ ESP_LOGW(TAG,"BENCH SIMULATION ONLY: all CAN interfaces listen-only; mileage simulated");
  const fuel_config_t cfg={60,43.5,6.2};
  const vehicle_t v={.rpm=2200,.pw_ms=3.5,.dead_ms=1,.rail_gauge_psi=43.5,.map_abs_psi=14.7,.baro_abs_psi=14.7,.mph=65,.valid=true};
  gps_t gps={0};double volts[4]={NAN,NAN,NAN,NAN};unsigned adc_errors=0,fram_errors=0,channel=0;
@@ -129,7 +132,7 @@ void app_main(void){
    if(trip_ok){totals_t a=trips_value(&trips,0,&totals),b=trips_value(&trips,1,&totals);ESP_LOGI(TAG,"SIM trips A=%.4f B=%.4f miles",a.distance_mm/1609344.0,b.distance_mm/1609344.0);}
    ESP_LOGI(TAG,"FRAM write errors=%u",fram_errors);
    can_native_report();
-   can_mcp_report();
+   can_mcp_report_all();
    config_report();
    status_requested=false;
    }
