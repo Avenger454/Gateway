@@ -24,6 +24,7 @@ esp_err_t can_mcp_set_rates(unsigned rate2,unsigned rate3){if(!rate_valid(rate2)
 #define IRQ (active?CAN_SPI_INT1:CAN_SPI_INT)
 void can_mcp_channel(unsigned channel){if(channel<2)active=channel;}
 static unsigned gap_us=100;
+static unsigned spi_khz=100;
 
 static int test_step=-1;
 static int64_t test_due;
@@ -112,7 +113,7 @@ static esp_err_t setup_transport(void){
  }else{
  spi_bus_config_t bus={.mosi_io_num=CAN_SPI_MOSI,.miso_io_num=CAN_SPI_MISO,.sclk_io_num=CAN_SPI_SCK,.quadwp_io_num=-1,.quadhd_io_num=-1,.max_transfer_sz=32};
  TRY(spi_bus_initialize(SPI2_HOST,&bus,SPI_DMA_DISABLED));
- spi_device_interface_config_t cfg={.clock_speed_hz=100000,.mode=0,.spics_io_num=-1,.queue_size=1};
+ spi_device_interface_config_t cfg={.clock_speed_hz=spi_khz*1000,.mode=0,.spics_io_num=-1,.queue_size=1};
  esp_err_t add=spi_bus_add_device(SPI2_HOST,&cfg,&dev);if(add!=ESP_OK){spi_bus_free(SPI2_HOST);return add;}
  }
  gpio_config_t irq={.pin_bit_mask=(1ULL<<CAN_SPI_INT)|(1ULL<<CAN_SPI_INT1),.mode=GPIO_MODE_INPUT,.pull_up_en=GPIO_PULLUP_ENABLE};
@@ -141,6 +142,15 @@ void can_mcp_select(bool software){
  if(test_step>=0){puts("GPIO test active");return;}
  esp_err_t e=release_transport();if(e!=ESP_OK){printf("SPI release: %s\n",esp_err_to_name(e));return;}
  soft=software;e=can_mcp_init();printf("CAN2 %s init: %s\n",soft?"software":"hardware",esp_err_to_name(e));
+}
+void can_mcp_speed(unsigned khz){
+ if(khz!=100&&khz!=250&&khz!=500&&khz!=1000){puts("ERR SPI kHz: 100/250/500/1000");return;}
+ if(test_step>=0||soft){puts("ERR hardware SPI required; stop GPIO test");return;}
+ esp_err_t e=release_transport();
+ if(e!=ESP_OK){printf("SPI release: %s\n",esp_err_to_name(e));return;}
+ spi_khz=khz;
+ e=can_mcp_init();
+ printf("Shared SPI %u kHz init: %s\n",spi_khz,esp_err_to_name(e));
 }
 void can_mcp_repeat(void){
  if(!transport_ok||test_step>=0){puts("CAN2 SPI unavailable");return;}
@@ -187,7 +197,7 @@ void can_mcp_regs(void){
  for(unsigned i=0;i<sizeof(a);i++){uint8_t v;if(read_regs(a[i],&v,1)==ESP_OK)printf("%s=0x%02X\n",names[i],v);else printf("%s read failed\n",names[i]);}
 }
 void can_mcp_report(void){
- printf("CS1 GPIO%d=%d gap_us=%u\n",CAN_SPI_CS1,gpio_get_level(CAN_SPI_CS1),gap_us);
+ printf("CS1 GPIO%d=%d gap_us=%u spi_khz=%u\n",CAN_SPI_CS1,gpio_get_level(CAN_SPI_CS1),gap_us,spi_khz);
  printf("CAN%u SPI=%s hw_pass=%u hw_fail=%u sw_pass=%u sw_fail=%u\n",active+2,soft?"software":"hardware",C.hw_pass,C.hw_fail,C.sw_pass,C.sw_fail);
  printf("CAN%u rate=%u kbps ready=%d frames=%u ext=%u rtr=%u overflow_events=%u spi_errors=%u",active+2,rates[active],C.ready,C.frames,C.extended,C.remote,C.overruns,C.errors);
  printf(" fps=%.1f peak_fps=%.1f suspect_reads=%u",C.fps,C.peak_fps,C.invalid_reads);
