@@ -61,7 +61,7 @@ static void command_impl(const char *s){
  }
  char can_alias[96];
  if(!strncmp(s,"can3 ",5)){snprintf(can_alias,sizeof(can_alias),"can2 %s",s+5);s=can_alias;}
- if(!strcmp(s,"help"))puts("help | version | status | can status | can all | can poll 1/2/5/10/status | can log on/off | can2/can3 status (same commands) | can2 regs | can2 log on/off | can2 test | can2 reset | can2 raw | can2 pins | can2 gpio test | can2 spi hw/sw | can2 spi 100/250/500/1000 | can2 repeat | can2 patterns | can2 patterns reverse | can2 gap 0/100/1000/10000 | diag on/off | config | can/can2/can3 bitrate 125/250/500/1000 | trip status | trip reset a/b | trip recover confirm");
+ if(!strcmp(s,"help"))puts("help | version | status | can status | can all | can poll 1/2/5/10/status | can log on/off | can2/can3 status (same commands) | can2 regs | can2 log on/off | can2 test | can2 reset | can2 raw | can2 pins | can2 gpio test | can2 spi hw/sw | can2 spi 100/250/500/1000 | can2 repeat | can2 patterns | can2 patterns reverse | can2 gap 0/10/25/50/100/1000/10000 | can2 bench on/off | can2 stats clear | diag on/off | config | can/can2/can3 bitrate 125/250/500/1000 | trip status | trip reset a/b | trip recover confirm");
  else if(!strcmp(s,"version"))printf("Firmware %s\n",esp_app_get_description()->version);
  else if(!strcmp(s,"status"))status_requested=true;
  else if(!strcmp(s,"can2 spi 100"))can_mcp_speed(100);
@@ -73,6 +73,12 @@ static void command_impl(const char *s){
  else if(!strcmp(s,"can2 repeat"))can_mcp_repeat();
  else if(!strcmp(s,"can2 patterns"))can_mcp_patterns(false);
  else if(!strcmp(s,"can2 patterns reverse"))can_mcp_patterns(true);
+ else if(!strcmp(s,"can2 bench on"))can_mcp_bench(true);
+ else if(!strcmp(s,"can2 bench off"))can_mcp_bench(false);
+ else if(!strcmp(s,"can2 stats clear"))can_mcp_clear_stats();
+ else if(!strcmp(s,"can2 gap 10"))can_mcp_delay(10);
+ else if(!strcmp(s,"can2 gap 25"))can_mcp_delay(25);
+ else if(!strcmp(s,"can2 gap 50"))can_mcp_delay(50);
  else if(!strcmp(s,"can2 gap 0"))can_mcp_delay(0);
  else if(!strcmp(s,"can2 gap 100"))can_mcp_delay(100);
  else if(!strcmp(s,"can2 gap 1000"))can_mcp_delay(1000);
