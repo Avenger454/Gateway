@@ -57,7 +57,7 @@ static void command(const char *s){
  }
  char can_alias[96];
  if(!strncmp(s,"can3 ",5)){snprintf(can_alias,sizeof(can_alias),"can2 %s",s+5);s=can_alias;}
- if(!strcmp(s,"help"))puts("help | version | status | can status | can log on/off | can2/can3 status (same commands) | can2 regs | can2 log on/off | can2 test | can2 reset | can2 raw | can2 pins | can2 gpio test | can2 spi hw/sw | can2 repeat | can2 patterns | can2 patterns reverse | can2 gap 0/100/1000/10000 | diag on/off | config | can/can2/can3 bitrate 125/250/500/1000 | trip status | trip reset a/b | trip recover confirm");
+ if(!strcmp(s,"help"))puts("help | version | status | can status | can all | can log on/off | can2/can3 status (same commands) | can2 regs | can2 log on/off | can2 test | can2 reset | can2 raw | can2 pins | can2 gpio test | can2 spi hw/sw | can2 repeat | can2 patterns | can2 patterns reverse | can2 gap 0/100/1000/10000 | diag on/off | config | can/can2/can3 bitrate 125/250/500/1000 | trip status | trip reset a/b | trip recover confirm");
  else if(!strcmp(s,"version"))printf("Firmware %s\n",esp_app_get_description()->version);
  else if(!strcmp(s,"status"))status_requested=true;
  else if(!strcmp(s,"can2 spi hw"))can_mcp_select(false);
@@ -75,8 +75,9 @@ static void command(const char *s){
  else if(!strcmp(s,"can2 gpio test"))can_mcp_gpio_test();
  else if(!strcmp(s,"can2 status"))can_mcp_report();
  else if(!strcmp(s,"can2 regs"))can_mcp_regs();
- else if(!strcmp(s,"can2 log on")){can_mcp_set_log(true);puts("OK CAN2 log on");}
- else if(!strcmp(s,"can2 log off")){can_mcp_set_log(false);puts("OK CAN2 log off");}
+ else if(!strcmp(s,"can2 log on")){can_mcp_set_log(true);printf("OK CAN%u log on\n",mcp_index+2);}
+ else if(!strcmp(s,"can2 log off")){can_mcp_set_log(false);printf("OK CAN%u log off\n",mcp_index+2);}
+ else if(!strcmp(s,"can all")){can_native_report();can_mcp_report_all();}
  else if(!strcmp(s,"can status"))can_native_report();
  else if(!strcmp(s,"can log on")){can_native_set_log(true);puts("OK CAN log on");}
  else if(!strcmp(s,"can log off")){can_native_set_log(false);puts("OK CAN log off");}
@@ -147,6 +148,7 @@ void app_main(void){
    double dt=(now-last)/1e6;last=now;double gph;
    if(fuel_gph(&v,&cfg,&gph)){accumulate(&totals,&v,gph,dt);if(diag||status_requested)ESP_LOGI(TAG,"SIM mph=%.1f mpg=%.2f miles=%.4f",v.mph,gph>0?v.mph/gph:0,totals.distance_mm/1609344.0);if(fram&&storage_save(&totals)!=ESP_OK)fram_errors++;}
    can_native_tick();
+   can_mcp_tick();
    if(diag||status_requested){
    ESP_LOGI(TAG,"Peripheral status: ADC=%d FRAM=%d trips=%d",adc_ok,fram,trip_ok);
    ESP_LOGI(TAG,"ADC V: A0=%.4f A1=%.4f A2=%.4f A3=%.4f errors=%u",volts[0],volts[1],volts[2],volts[3],adc_errors);
