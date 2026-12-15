@@ -19,7 +19,7 @@
 #include "settings.h"
 #define TAG "gateway"
 static bool diag=false,status_requested;
-static unsigned poll_ms=10;
+static unsigned poll_ms=2;
 static totals_t totals;
 static trips_t trips;
 static bool fram,trip_ok,settings_ok,can_ok;
