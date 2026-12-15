@@ -26,6 +26,8 @@ static unsigned irq_mismatch[2];
 static unsigned active;
 static QueueHandle_t rx_queue[2];
 static unsigned queue_drops[2],queue_peak[2];
+typedef struct {bool enabled,seen; uint32_t next; unsigned valid,bad,gaps,backward;} bench_t;
+static bench_t bench[2];
 esp_err_t can_mcp_queues_init(void){
  for(unsigned i=0;i<2;i++){rx_queue[i]=xQueueCreate(256,sizeof(can_mcp_frame_t));if(!rx_queue[i]){for(unsigned j=0;j<i;j++){vQueueDelete(rx_queue[j]);rx_queue[j]=NULL;}return ESP_ERR_NO_MEM;}}
  return ESP_OK;
@@ -78,6 +80,12 @@ static esp_err_t read_regs(uint8_t a,uint8_t *out,unsigned n){
  if(n>14)return ESP_ERR_INVALID_ARG;
  esp_err_t e=transfer(tx,rx,n+2);
  if(e==ESP_OK)memcpy(out,rx+2,n);
+ return e;
+}
+static esp_err_t read_rx(unsigned b,uint8_t *r){
+ uint8_t tx[14]={b?0x94:0x90},rx[14]={0};
+ esp_err_t e=transfer(tx,rx,sizeof(tx));
+ if(e==ESP_OK){r[0]=0;memcpy(r+1,rx+1,13);}
  return e;
 }
 static esp_err_t wr(uint8_t a,uint8_t v){uint8_t tx[]={2,a,v};return transfer(tx,NULL,3);}
@@ -190,21 +198,27 @@ static void poll_channel(void){
  if(irq_high&&last_register_poll[active]&&service_now-last_register_poll[active]<FALLBACK_POLL_US)return;
  last_register_poll[active]=service_now;
  for(unsigned i=0;i<8;i++){
-  uint8_t f;if(read_regs(0x2c,&f,1)!=ESP_OK)return;
+  uint8_t flags_pair[2];if(read_regs(0x2c,flags_pair,2)!=ESP_OK)return;
+  uint8_t f=flags_pair[0];
   if(f==0xff){C.invalid_reads++;break;}
   if(!(f&3))break;
   if(i==0&&irq_high&&gpio_get_level(IRQ))irq_mismatch[active]++;
   unsigned b=(f&1)?0:1;uint8_t r[14];
-  if(read_regs(b?0x70:0x60,r,sizeof(r))!=ESP_OK)return;
+  if(read_rx(b,r)!=ESP_OK)return;
   bool ext=(r[2]&8)!=0;
   bool rtr=ext?(r[5]&0x40)!=0:(r[2]&0x10)!=0;
   uint32_t id=((uint32_t)r[1]<<3)|(r[2]>>5);
   if(ext)id=(id<<18)|((uint32_t)(r[2]&3)<<16)|((uint32_t)r[3]<<8)|r[4];
   unsigned dlc=r[5]&15;unsigned len=dlc>8?8:dlc;
-  if(modify(0x2c,1u<<b,0)!=ESP_OK)return;
+  if(dlc>8){C.invalid_reads++;continue;}
   C.frames++;C.extended+=ext;C.remote+=rtr;
   can_mcp_frame_t frame={.id=id,.extended=ext,.remote=rtr,.dlc=len,.timestamp_us=esp_timer_get_time()};
   if(!rtr)memcpy(frame.data,r+6,len);
+  bench_t *v=&bench[active];
+  if(v->enabled){
+   if(rtr||dlc!=8||id!=(ext?0x18ff0321u:0x321u)||r[10]!=0xa5||r[11]!=0x5a||r[12]!=0xc3||r[13]!=0x3c)v->bad++;
+   else{uint32_t seq=(uint32_t)r[6]|((uint32_t)r[7]<<8)|((uint32_t)r[8]<<16)|((uint32_t)r[9]<<24);v->valid++;if(seq!=v->next){uint32_t delta=seq-v->next;if(delta<0x80000000u)v->gaps+=delta;else v->backward++;}if((uint32_t)(seq-v->next)<0x80000000u)v->next=seq+1;v->seen=true;}
+  }
   if(rx_queue[active]){if(xQueueSend(rx_queue[active],&frame,0)!=pdTRUE)queue_drops[active]++;unsigned depth=uxQueueMessagesWaiting(rx_queue[active]);if(depth>queue_peak[active])queue_peak[active]=depth;}
   int64_t now=esp_timer_get_time();
   if(now-C.log_epoch>=1000000){C.log_epoch=now;C.logged=0;}
@@ -228,6 +242,7 @@ void can_mcp_report(void){
  printf("CAN%u rate=%u kbps ready=%d frames=%u ext=%u rtr=%u overflow_events=%u spi_errors=%u",active+2,rates[active],C.ready,C.frames,C.extended,C.remote,C.overruns,C.errors);
  printf(" fps=%.1f peak_fps=%.1f suspect_reads=%u",C.fps,C.peak_fps,C.invalid_reads);
  printf(" RXB0_overflow=%u RXB1_overflow=%u service_avg_us=%.1f service_max_us=%lld",overflow0[active],overflow1[active],service_count[active]?(double)service_sum[active]/service_count[active]:0.0,(long long)service_max[active]);
+ printf(" bench=%d valid=%u bad=%u gaps=%u backward=%u next=%lu",bench[active].enabled,bench[active].valid,bench[active].bad,bench[active].gaps,bench[active].backward,(unsigned long)bench[active].next);
  printf(" irq_mismatch=%u queue_depth=%u queue_peak=%u queue_drops=%u",irq_mismatch[active],rx_queue[active]?(unsigned)uxQueueMessagesWaiting(rx_queue[active]):0,queue_peak[active],queue_drops[active]);
  if(C.ready){uint8_t mode,e,counts[2];if(read_regs(0x0e,&mode,1)==ESP_OK&&read_regs(0x2d,&e,1)==ESP_OK)printf(" mode=0x%02X EFLG=0x%02X INT=%d",mode&0xe0,e,gpio_get_level(IRQ));
  if(read_regs(0x1c,counts,2)==ESP_OK)printf(" TEC=%u REC=%u",counts[0],counts[1]);}
@@ -301,4 +316,10 @@ void can_mcp_report_all(void){unsigned previous=active;active=0;can_mcp_report()
 void can_mcp_tick(void){
  int64_t now=esp_timer_get_time();
  for(unsigned i=0;i<2;i++){channel_t *c=&channels[i];if(c->last_tick&&now>c->last_tick){c->fps=(c->frames-c->last_frames)*1000000.0/(now-c->last_tick);if(c->fps>c->peak_fps)c->peak_fps=c->fps;}c->last_tick=now;c->last_frames=c->frames;}
+}
+
+void can_mcp_bench(bool enabled){for(unsigned i=0;i<2;i++){memset(&bench[i],0,sizeof(bench[i]));bench[i].enabled=enabled;}printf("MCP bench validation %s; expected sequence starts at zero\n",enabled?"on":"off");}
+void can_mcp_clear_stats(void){
+ for(unsigned i=0;i<2;i++){channel_t *p=&channels[i];p->frames=p->extended=p->remote=p->overruns=p->errors=p->invalid_reads=p->last_frames=0;p->fps=p->peak_fps=0;p->last_tick=esp_timer_get_time();service_sum[i]=service_count[i]=0;service_last[i]=service_max[i]=0;overflow0[i]=overflow1[i]=irq_mismatch[i]=queue_drops[i]=queue_peak[i]=0;}
+ puts("MCP statistics cleared; stop traffic before reset");
 }
