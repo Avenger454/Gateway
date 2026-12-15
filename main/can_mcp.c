@@ -13,7 +13,7 @@
 #define TAG "can2"
 static spi_device_handle_t dev;
 static bool raw, soft, transport_ok;
-typedef struct { bool ready,logging; unsigned hw_pass,hw_fail,sw_pass,sw_fail,errors,frames,extended,remote,overruns,logged; int64_t log_epoch; } channel_t;
+typedef struct { bool ready,logging; unsigned hw_pass,hw_fail,sw_pass,sw_fail,errors,frames,extended,remote,overruns,logged; int64_t log_epoch,last_tick; unsigned last_frames,invalid_reads; double fps,peak_fps; } channel_t;
 static channel_t channels[2];
 static unsigned active;
 static unsigned rates[2]={500,500};
@@ -121,6 +121,7 @@ static esp_err_t setup_transport(void){
 }
 static esp_err_t attempt(void){
  C.ready=false;esp_err_t e=configure();C.ready=e==ESP_OK;
+ if(!C.last_tick){C.last_tick=esp_timer_get_time();C.last_frames=C.frames;}
  if(soft){if(C.ready)C.sw_pass++;else C.sw_fail++;}else{if(C.ready)C.hw_pass++;else C.hw_fail++;}
  return e;
 }
@@ -158,21 +159,25 @@ static void poll_channel(void){
  if(!C.ready||soft)return; // software transport is diagnostic only; no continuous polling
  for(unsigned i=0;i<8;i++){
   uint8_t f;if(read_regs(0x2c,&f,1)!=ESP_OK)return;
+  if(f==0xff){C.invalid_reads++;break;}
   if(!(f&3))break;
   unsigned b=(f&1)?0:1;uint8_t r[14];
   if(read_regs(b?0x70:0x60,r,sizeof(r))!=ESP_OK)return;
-  bool ext=(r[2]&8)!=0,rtr=(r[0]&8)!=0;
+  bool ext=(r[2]&8)!=0;
+  bool rtr=ext?(r[5]&0x40)!=0:(r[2]&0x10)!=0;
   uint32_t id=((uint32_t)r[1]<<3)|(r[2]>>5);
   if(ext)id=(id<<18)|((uint32_t)(r[2]&3)<<16)|((uint32_t)r[3]<<8)|r[4];
-  unsigned dlc=r[5]&15;if(dlc>8)dlc=8;
+  unsigned dlc=r[5]&15;unsigned len=dlc>8?8:dlc;
   if(modify(0x2c,1u<<b,0)!=ESP_OK)return;
   C.frames++;C.extended+=ext;C.remote+=rtr;
   int64_t now=esp_timer_get_time();
   if(now-C.log_epoch>=1000000){C.log_epoch=now;C.logged=0;}
-  if(C.logging&&C.logged<5){C.logged++;printf("CAN%u id=%08lx ext=%d rtr=%d dlc=%u",active+2,(unsigned long)id,ext,rtr,dlc);if(!rtr)for(unsigned j=0;j<dlc;j++)printf(" %02X",r[6+j]);puts("");}
+  if(C.logging&&C.logged<5){C.logged++;printf("CAN%u id=%08lx ext=%d rtr=%d dlc=%u",active+2,(unsigned long)id,ext,rtr,dlc);if(!rtr)for(unsigned j=0;j<len;j++)printf(" %02X",r[6+j]);puts("");}
  }
  uint8_t e;if(read_regs(0x2d,&e,1)==ESP_OK&&(e&0xc0)){
-  C.overruns++;modify(0x2d,0xc0,0);
+  uint8_t confirm;
+  if(read_regs(0x2d,&confirm,1)==ESP_OK&&confirm!=0xff&&(confirm&e&0xc0)){C.overruns++;modify(0x2d,confirm&e&0xc0,0);}
+  else C.invalid_reads++;
  }
 }
 void can_mcp_regs(void){
@@ -185,7 +190,9 @@ void can_mcp_report(void){
  printf("CS1 GPIO%d=%d gap_us=%u\n",CAN_SPI_CS1,gpio_get_level(CAN_SPI_CS1),gap_us);
  printf("CAN%u SPI=%s hw_pass=%u hw_fail=%u sw_pass=%u sw_fail=%u\n",active+2,soft?"software":"hardware",C.hw_pass,C.hw_fail,C.sw_pass,C.sw_fail);
  printf("CAN%u rate=%u kbps ready=%d frames=%u ext=%u rtr=%u overflow_events=%u spi_errors=%u",active+2,rates[active],C.ready,C.frames,C.extended,C.remote,C.overruns,C.errors);
- if(C.ready){uint8_t mode,e;if(read_regs(0x0e,&mode,1)==ESP_OK&&read_regs(0x2d,&e,1)==ESP_OK)printf(" mode=0x%02X EFLG=0x%02X INT=%d",mode&0xe0,e,gpio_get_level(IRQ));}
+ printf(" fps=%.1f peak_fps=%.1f suspect_reads=%u",C.fps,C.peak_fps,C.invalid_reads);
+ if(C.ready){uint8_t mode,e,counts[2];if(read_regs(0x0e,&mode,1)==ESP_OK&&read_regs(0x2d,&e,1)==ESP_OK)printf(" mode=0x%02X EFLG=0x%02X INT=%d",mode&0xe0,e,gpio_get_level(IRQ));
+ if(read_regs(0x1c,counts,2)==ESP_OK)printf(" TEC=%u REC=%u",counts[0],counts[1]);}
  puts("");
 }
 
@@ -252,3 +259,8 @@ void can_mcp_patterns(bool reverse){
 
 void can_mcp_poll(void){unsigned previous=active;active=0;bool testing=test_step>=0;poll_channel();if(!testing){active=1;poll_channel();}active=previous;}
 void can_mcp_report_all(void){unsigned previous=active;active=0;can_mcp_report();active=1;can_mcp_report();active=previous;}
+
+void can_mcp_tick(void){
+ int64_t now=esp_timer_get_time();
+ for(unsigned i=0;i<2;i++){channel_t *c=&channels[i];if(c->last_tick&&now>c->last_tick){c->fps=(c->frames-c->last_frames)*1000000.0/(now-c->last_tick);if(c->fps>c->peak_fps)c->peak_fps=c->fps;}c->last_tick=now;c->last_frames=c->frames;}
+}
