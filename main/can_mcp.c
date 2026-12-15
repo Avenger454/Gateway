@@ -19,6 +19,9 @@ static uint64_t service_sum[2],service_count[2];
 static int64_t service_last[2],service_max[2];
 static unsigned overflow0[2],overflow1[2];
 static unsigned first_channel;
+static int64_t last_register_poll[2];
+static unsigned irq_mismatch[2];
+#define FALLBACK_POLL_US 2000
 static unsigned active;
 static unsigned rates[2]={500,500};
 static bool rate_valid(unsigned r){return r==125||r==250||r==500||r==1000;}
@@ -174,11 +177,14 @@ static void poll_channel(void){
  int64_t service_now=esp_timer_get_time();
  if(service_last[active]){int64_t dt=service_now-service_last[active];service_sum[active]+=dt;service_count[active]++;if(dt>service_max[active])service_max[active]=dt;}
  service_last[active]=service_now;
- if(gpio_get_level(IRQ))return;
+ bool irq_high=gpio_get_level(IRQ)!=0;
+ if(irq_high&&last_register_poll[active]&&service_now-last_register_poll[active]<FALLBACK_POLL_US)return;
+ last_register_poll[active]=service_now;
  for(unsigned i=0;i<8;i++){
   uint8_t f;if(read_regs(0x2c,&f,1)!=ESP_OK)return;
   if(f==0xff){C.invalid_reads++;break;}
   if(!(f&3))break;
+  if(i==0&&irq_high&&gpio_get_level(IRQ))irq_mismatch[active]++;
   unsigned b=(f&1)?0:1;uint8_t r[14];
   if(read_regs(b?0x70:0x60,r,sizeof(r))!=ESP_OK)return;
   bool ext=(r[2]&8)!=0;
@@ -210,6 +216,7 @@ void can_mcp_report(void){
  printf("CAN%u rate=%u kbps ready=%d frames=%u ext=%u rtr=%u overflow_events=%u spi_errors=%u",active+2,rates[active],C.ready,C.frames,C.extended,C.remote,C.overruns,C.errors);
  printf(" fps=%.1f peak_fps=%.1f suspect_reads=%u",C.fps,C.peak_fps,C.invalid_reads);
  printf(" RXB0_overflow=%u RXB1_overflow=%u service_avg_us=%.1f service_max_us=%lld",overflow0[active],overflow1[active],service_count[active]?(double)service_sum[active]/service_count[active]:0.0,(long long)service_max[active]);
+ printf(" irq_mismatch=%u",irq_mismatch[active]);
  if(C.ready){uint8_t mode,e,counts[2];if(read_regs(0x0e,&mode,1)==ESP_OK&&read_regs(0x2d,&e,1)==ESP_OK)printf(" mode=0x%02X EFLG=0x%02X INT=%d",mode&0xe0,e,gpio_get_level(IRQ));
  if(read_regs(0x1c,counts,2)==ESP_OK)printf(" TEC=%u REC=%u",counts[0],counts[1]);}
  puts("");
