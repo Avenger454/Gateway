@@ -13,6 +13,7 @@
 #define TAG "can2"
 static spi_device_handle_t dev;
 static bool ready, logging, raw, soft, transport_ok;
+static unsigned gap_us=100;
 static unsigned hw_pass,hw_fail,sw_pass,sw_fail;
 static int test_step=-1;
 static int64_t test_due;
@@ -23,6 +24,8 @@ static unsigned logged;
 static esp_err_t transfer(const uint8_t *tx,uint8_t *rx,unsigned n){
  spi_transaction_t t={.length=n*8,.tx_buffer=tx,.rx_buffer=rx};
  if(!transport_ok)return ESP_ERR_INVALID_STATE;
+ gpio_set_level(CAN_SPI_CS1,1);
+ esp_rom_delay_us(gap_us);
  gpio_set_level(CAN_SPI_CS,0);esp_rom_delay_us(5);
  esp_err_t e=ESP_OK;
  if(soft){
@@ -80,7 +83,14 @@ static esp_err_t configure(void){
  }
  return ESP_ERR_TIMEOUT;
 }
+esp_err_t can_mcp_deselect_second(void){
+ TRY(gpio_reset_pin(CAN_SPI_CS1));
+ TRY(gpio_set_level(CAN_SPI_CS1,1));
+ TRY(gpio_set_direction(CAN_SPI_CS1,GPIO_MODE_INPUT_OUTPUT));
+ return ESP_OK;
+}
 static esp_err_t setup_transport(void){
+ TRY(can_mcp_deselect_second());
  transport_ok=false;
  TRY(gpio_reset_pin(CAN_SPI_CS));TRY(gpio_set_direction(CAN_SPI_CS,GPIO_MODE_OUTPUT));TRY(gpio_set_level(CAN_SPI_CS,1));
  if(soft){
@@ -161,6 +171,7 @@ void can_mcp_regs(void){
  for(unsigned i=0;i<sizeof(a);i++){uint8_t v;if(read_regs(a[i],&v,1)==ESP_OK)printf("%s=0x%02X\n",names[i],v);else printf("%s read failed\n",names[i]);}
 }
 void can_mcp_report(void){
+ printf("CS1 GPIO%d=%d gap_us=%u\n",CAN_SPI_CS1,gpio_get_level(CAN_SPI_CS1),gap_us);
  printf("SPI=%s hw_pass=%u hw_fail=%u sw_pass=%u sw_fail=%u\n",soft?"software":"hardware",hw_pass,hw_fail,sw_pass,sw_fail);
  printf("CAN2 ready=%d frames=%u ext=%u rtr=%u overflow_events=%u spi_errors=%u",ready,frames,extended,remote,overruns,errors);
  if(ready){uint8_t mode,e;if(read_regs(0x0e,&mode,1)==ESP_OK&&read_regs(0x2d,&e,1)==ESP_OK)printf(" mode=0x%02X EFLG=0x%02X INT=%d",mode&0xe0,e,gpio_get_level(CAN_SPI_INT));}
@@ -168,16 +179,16 @@ void can_mcp_report(void){
 }
 
 void can_mcp_test(void){
- if(!dev||test_step>=0){puts("CAN2 SPI unavailable or GPIO test active");return;}
+ if(!transport_ok||test_step>=0){puts("CAN2 SPI unavailable or GPIO test active");return;}
  raw=true;esp_err_t e=attempt();raw=false;
  printf("CAN2 test: %s\n",esp_err_to_name(e));
 }
 void can_mcp_raw(void){
- if(!dev||test_step>=0){puts("CAN2 SPI unavailable");return;}
+ if(!transport_ok||test_step>=0){puts("CAN2 SPI unavailable");return;}
  raw=true;can_mcp_regs();raw=false;
 }
 void can_mcp_pins(void){
- if(!dev||test_step>=0){puts("CAN2 SPI unavailable");return;}
+ if(!transport_ok||test_step>=0){puts("CAN2 SPI unavailable");return;}
  gpio_set_level(CAN_SPI_CS,1);
  gpio_set_pull_mode(CAN_SPI_MISO,GPIO_PULLUP_ONLY);esp_rom_delay_us(100);int up=gpio_get_level(CAN_SPI_MISO);
  gpio_set_pull_mode(CAN_SPI_MISO,GPIO_PULLDOWN_ONLY);esp_rom_delay_us(100);int down=gpio_get_level(CAN_SPI_MISO);
@@ -185,9 +196,44 @@ void can_mcp_pins(void){
  printf("MISO CS high: pullup=%d pulldown=%d INT=%d\n",up,down,gpio_get_level(CAN_SPI_INT));
 }
 void can_mcp_gpio_test(void){
- if(!dev||test_step>=0){puts("CAN2 SPI unavailable or test active");return;}
+ if(!transport_ok||test_step>=0){puts("CAN2 SPI unavailable or test active");return;}
  ready=false;
  esp_err_t e=release_transport();if(e!=ESP_OK){printf("SPI release: %s\n",esp_err_to_name(e));return;}
  for(unsigned i=0;i<3;i++){gpio_reset_pin(test_pins[i]);gpio_set_direction(test_pins[i],GPIO_MODE_OUTPUT);gpio_set_level(test_pins[i],i==0?1:0);}
  test_step=0;test_due=0;puts("GPIO test starting; measure at MCP2515, CAN bus disconnected");
+}
+
+void can_mcp_delay(unsigned us){
+ if(us>10000){puts("ERR gap must be 0..10000 us");return;}
+ gap_us=us;printf("CAN2 gap_us=%u\n",gap_us);
+}
+void can_mcp_patterns(bool reverse){
+ if(!transport_ok||test_step>=0){puts("CAN2 SPI unavailable");return;}
+ ready=false;
+ const uint8_t patterns[]={0x55,0xaa,0x00,0xff,0x33,0xcc};
+ unsigned passed=0,failed=0;
+ raw=true;
+ uint8_t reset=0xc0;
+ esp_err_t e=transfer(&reset,NULL,1);
+ vTaskDelay(pdMS_TO_TICKS(20)+1);
+ if(e==ESP_OK){
+  for(unsigned i=0;i<6;i++){
+   uint8_t p=patterns[reverse&&i<2?1-i:i],mode=0,v=0;
+   e=read_regs(0x0e,&mode,1);
+   if(e!=ESP_OK||(mode&0xe0)!=0x80){printf("ABORT: CANSTAT=%02X %s\n",mode,esp_err_to_name(e));break;}
+   e=wr(0x2a,p);
+   if(e!=ESP_OK){failed++;continue;}
+   bool ok=true;
+   for(unsigned j=0;j<3;j++){
+    e=read_regs(0x2a,&v,1);
+    printf("Pattern %02X read %u: %02X %s\n",p,j+1,v,e==ESP_OK&&v==p?"PASS":"FAIL");
+    if(e!=ESP_OK||v!=p)ok=false;
+   }
+   if(ok)passed++;else failed++;
+   vTaskDelay(1);
+  }
+ }
+ raw=false;
+ printf("Patterns: pass=%u fail=%u of 6; restoring configuration\n",passed,failed);
+ e=attempt();printf("Restore: %s\n",esp_err_to_name(e));
 }
