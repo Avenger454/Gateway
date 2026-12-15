@@ -61,7 +61,7 @@ static void command_impl(const char *s){
  }
  char can_alias[96];
  if(!strncmp(s,"can3 ",5)){snprintf(can_alias,sizeof(can_alias),"can2 %s",s+5);s=can_alias;}
- if(!strcmp(s,"help"))puts("help | version | status | can status | can all | can poll 1/2/5/10/status | can log on/off | can2/can3 status (same commands) | can2 regs | can2 log on/off | can2 test | can2 reset | can2 raw | can2 pins | can2 gpio test | can2 spi hw/sw | can2 spi 100/250/500/1000 | can2 repeat | can2 patterns | can2 patterns reverse | can2 gap 0/10/25/50/100/1000/10000 | can bench on/off | can stats clear | can2 bench on/off | can2 stats clear | can2 buffer rx0/alternate | diag on/off | config | can/can2/can3 bitrate 125/250/500/1000 | trip status | trip reset a/b | trip recover confirm");
+ if(!strcmp(s,"help"))puts("help | version | status | can status | can timing | can timing default/75/85/875 | can sjw 0/1/2/3/4 | can all | can poll 1/2/5/10/status | can log on/off | can2/can3 status (same commands) | can2 regs | can2 log on/off | can2 test | can2 reset | can2 raw | can2 pins | can2 gpio test | can2 spi hw/sw | can2 spi 100/250/500/1000 | can2 repeat | can2 patterns | can2 patterns reverse | can2 gap 0/10/25/50/100/1000/10000 | can bench on/off | can stats clear | can2 bench on/off | can2 stats clear | can2 buffer rx0/alternate | diag on/off | config | can/can2/can3 bitrate 125/250/500/1000 | trip status | trip reset a/b | trip recover confirm");
  else if(!strcmp(s,"version"))printf("Firmware %s\n",esp_app_get_description()->version);
  else if(!strcmp(s,"status"))status_requested=true;
  else if(!strcmp(s,"can2 spi 100"))can_mcp_speed(100);
@@ -100,7 +100,14 @@ static void command_impl(const char *s){
   else{poll_ms=n;printf("Poll requested=%u ms tick=%u ms\n",poll_ms,(unsigned)portTICK_PERIOD_MS);}
  }
  else if(!strcmp(s,"mcp report"))can_mcp_report_all();
- else if(!strcmp(s,"can status"))can_native_report();
+ else if(!strcmp(s,"can timing"))can_native_timing_report();
+ else if(!strncmp(s,"can timing ",11)||!strncmp(s,"can sjw ",8)){
+  unsigned p=can_native_profile(),j=can_native_sjw_override();
+  if(!strncmp(s,"can timing ",11)){const char *v=s+11;if(!strcmp(v,"default"))p=0;else if(!strcmp(v,"75"))p=75;else if(!strcmp(v,"85"))p=85;else if(!strcmp(v,"875"))p=875;else{puts("ERR timing default/75/85/875");return;}j=0;}
+  else{const char *v=s+8;if(strlen(v)!=1||*v<'0'||*v>'4'){puts("ERR SJW 0..4");return;}j=*v-'0';}
+  esp_err_t e=can_native_retime(active_rate,p,j);can_ok=can_native_ready();printf("Native timing change: %s; successful reinit clears native statistics and benchmark\n",esp_err_to_name(e));can_native_timing_report();
+ }
+ else if(!strcmp(s,"can status")){can_native_timing_report();can_native_report();}
  else if(!strcmp(s,"can log on")){can_native_set_log(true);puts("OK CAN log on");}
  else if(!strcmp(s,"can log off")){can_native_set_log(false);puts("OK CAN log off");}
  else if(!strcmp(s,"diag on")){diag=true;puts("OK diagnostics on");}
@@ -134,7 +141,7 @@ static void command(const char *s){
  if(!strcmp(s,"can bench on")||!strcmp(s,"can bench off")){bool on=!strcmp(s,"can bench on");can_native_bench(on);enqueue_can(on?"can2 bench on":"can2 bench off");return;}
  if(!strcmp(s,"can stats clear")){can_native_clear_stats();enqueue_can("can2 stats clear");return;}
  if(!strcmp(s,"mcp report")){enqueue_can(s);return;}
- if(!strcmp(s,"can all")){can_native_report();enqueue_can("mcp report");return;}
+ if(!strcmp(s,"can all")){can_native_timing_report();can_native_report();enqueue_can("mcp report");return;}
  if((!strncmp(s,"can2 ",5)||!strncmp(s,"can3 ",5))&&strncmp(s+5,"bitrate",7)){enqueue_can(s);return;}
  if(!strncmp(s,"can poll",8)){enqueue_can(s);return;}
  command_impl(s);
