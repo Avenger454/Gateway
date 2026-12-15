@@ -23,7 +23,10 @@ static unsigned overflow0[2],overflow1[2];
 static unsigned first_channel;
 static int64_t last_register_poll[2];
 static unsigned irq_mismatch[2];
-#define FALLBACK_POLL_US 2000
+#define FALLBACK_POLL_US 1000
+#define OVERFLOW_POLL_US 10000
+static int64_t last_overflow_poll[2];
+static unsigned status_reads[2],paired_reads[2];
 static unsigned active;
 static QueueHandle_t rx_queue[2];
 static unsigned queue_drops[2],queue_peak[2];
@@ -200,14 +203,21 @@ static void poll_channel(void){
  bool irq_high=gpio_get_level(IRQ)!=0;
  if(irq_high&&last_register_poll[active]&&service_now-last_register_poll[active]<FALLBACK_POLL_US)return;
  last_register_poll[active]=service_now;
+ uint8_t f=0;
  for(unsigned i=0;i<8;i++){
-  uint8_t flags_pair[2];if(read_regs(0x2c,flags_pair,2)!=ESP_OK)return;
-  uint8_t f=flags_pair[0];
-  if(f==0xff){C.invalid_reads++;break;}
-  if(!(f&3))break;
-  if(i==0&&irq_high&&gpio_get_level(IRQ))irq_mismatch[active]++;
+  if(!f){
+   uint8_t tx[2]={0xb0,0},rx[2]={0};
+   if(transfer(tx,rx,2)!=ESP_OK)return;
+   status_reads[active]++;
+   if(rx[1]==0xff){C.invalid_reads++;break;}
+   f=(rx[1]>>6)&3;
+   if(!f)break;
+   if(f==3)paired_reads[active]++;
+   if(i==0&&irq_high&&gpio_get_level(IRQ))irq_mismatch[active]++;
+  }
   unsigned b=alternate_buffers&&(f&3)==3?(prefer_rx1[active]?1:0):((f&1)?0:1);uint8_t r[14];
   if(read_rx(b,r)!=ESP_OK)return;
+  f&=(uint8_t)~(1u<<b);
   prefer_rx1[active]=(b==0);
   rx_count[active][b]++;
   bool ext=(r[2]&8)!=0;
@@ -225,6 +235,10 @@ static void poll_channel(void){
   if(now-C.log_epoch>=1000000){C.log_epoch=now;C.logged=0;}
   if(C.logging&&C.logged<5){C.logged++;printf("CAN%u id=%08lx ext=%d rtr=%d dlc=%u",active+2,(unsigned long)id,ext,rtr,dlc);if(!rtr)for(unsigned j=0;j<len;j++)printf(" %02X",r[6+j]);puts("");}
  }
+ // Sticky overflow flags are sampled periodically, not on every receive pass.
+ int64_t now=esp_timer_get_time();
+ if(now-last_overflow_poll[active]<OVERFLOW_POLL_US)return;
+ last_overflow_poll[active]=now;
  uint8_t e;if(read_regs(0x2d,&e,1)==ESP_OK&&(e&0xc0)){
   uint8_t confirm;
   if(read_regs(0x2d,&confirm,1)==ESP_OK&&confirm!=0xff&&(confirm&e&0xc0)){uint8_t flags=confirm&e&0xc0;if(modify(0x2d,flags,0)==ESP_OK){C.overruns++;if(flags&0x40)overflow0[active]++;if(flags&0x80)overflow1[active]++;}}
@@ -244,6 +258,7 @@ void can_mcp_report(void){
  printf(" fps=%.1f peak_fps=%.1f suspect_reads=%u",C.fps,C.peak_fps,C.invalid_reads);
  printf(" RXB0_overflow=%u RXB1_overflow=%u service_avg_us=%.1f service_max_us=%lld",overflow0[active],overflow1[active],service_count[active]?(double)service_sum[active]/service_count[active]:0.0,(long long)service_max[active]);
  printf(" buffer_policy=%s RXB0_reads=%u RXB1_reads=%u",alternate_buffers?"alternate":"rx0",rx_count[active][0],rx_count[active][1]);
+ printf(" status_reads=%u paired_status=%u",status_reads[active],paired_reads[active]);
  bench_report(&bench[active]);
  printf(" irq_mismatch=%u queue_depth=%u queue_peak=%u queue_drops=%u",irq_mismatch[active],rx_queue[active]?(unsigned)uxQueueMessagesWaiting(rx_queue[active]):0,queue_peak[active],queue_drops[active]);
  if(C.ready){uint8_t mode,e,counts[2];if(read_regs(0x0e,&mode,1)==ESP_OK&&read_regs(0x2d,&e,1)==ESP_OK)printf(" mode=0x%02X EFLG=0x%02X INT=%d",mode&0xe0,e,gpio_get_level(IRQ));
@@ -322,7 +337,7 @@ void can_mcp_tick(void){
 
 void can_mcp_bench(bool enabled){for(unsigned i=0;i<2;i++){bench_reset(&bench[i],enabled);}printf("MCP bench validation %s; expected sequence starts at zero\n",enabled?"on":"off");}
 void can_mcp_clear_stats(void){
- for(unsigned i=0;i<2;i++){channel_t *p=&channels[i];rx_count[i][0]=rx_count[i][1]=0;prefer_rx1[i]=false;p->frames=p->extended=p->remote=p->overruns=p->errors=p->invalid_reads=p->last_frames=0;p->fps=p->peak_fps=0;p->last_tick=esp_timer_get_time();service_sum[i]=service_count[i]=0;service_last[i]=service_max[i]=0;overflow0[i]=overflow1[i]=irq_mismatch[i]=queue_drops[i]=queue_peak[i]=0;}
+ for(unsigned i=0;i<2;i++){channel_t *p=&channels[i];rx_count[i][0]=rx_count[i][1]=0;status_reads[i]=paired_reads[i]=0;last_overflow_poll[i]=0;prefer_rx1[i]=false;p->frames=p->extended=p->remote=p->overruns=p->errors=p->invalid_reads=p->last_frames=0;p->fps=p->peak_fps=0;p->last_tick=esp_timer_get_time();service_sum[i]=service_count[i]=0;service_last[i]=service_max[i]=0;overflow0[i]=overflow1[i]=irq_mismatch[i]=queue_drops[i]=queue_peak[i]=0;}
  puts("MCP statistics cleared; stop traffic before reset");
 }
 
