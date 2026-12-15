@@ -16,6 +16,9 @@ static bool raw, soft, transport_ok;
 typedef struct { bool ready,logging; unsigned hw_pass,hw_fail,sw_pass,sw_fail,errors,frames,extended,remote,overruns,logged; int64_t log_epoch; } channel_t;
 static channel_t channels[2];
 static unsigned active;
+static unsigned rates[2]={500,500};
+static bool rate_valid(unsigned r){return r==125||r==250||r==500||r==1000;}
+esp_err_t can_mcp_set_rates(unsigned rate2,unsigned rate3){if(!rate_valid(rate2)||!rate_valid(rate3))return ESP_ERR_INVALID_ARG;rates[0]=rate2;rates[1]=rate3;return ESP_OK;}
 #define C (channels[active])
 #define CS (active?CAN_SPI_CS1:CAN_SPI_CS)
 #define IRQ (active?CAN_SPI_INT1:CAN_SPI_INT)
@@ -73,11 +76,14 @@ static esp_err_t configure(void){
  if((v&0xe0)!=0x80)return ESP_ERR_INVALID_RESPONSE;
  TRY(wr(0x2a,0x55));TRY(read_regs(0x2a,&v,1));printf("CNF1 write 55 read %02X\n",v);if(v!=0x55)return ESP_ERR_INVALID_RESPONSE;
  TRY(wr(0x2a,0xaa));TRY(read_regs(0x2a,&v,1));printf("CNF1 write AA read %02X\n",v);if(v!=0xaa)return ESP_ERR_INVALID_RESPONSE;
- // 16 MHz oscillator assumed; 16 TQ, 500 kbps, 75% sample point.
- TRY(wr(0x2a,0x00));TRY(wr(0x29,0xac));TRY(wr(0x28,0x03));
+ // Assumed 16 MHz: 16 TQ at 125/250/500; 8 TQ at 1000.
+ uint8_t cnf1=rates[active]==125?3:rates[active]==250?1:0;
+ uint8_t cnf2=rates[active]==1000?0x91:0xac;
+ uint8_t cnf3=rates[active]==1000?0x01:0x03;
+ TRY(wr(0x2a,cnf1));TRY(wr(0x29,cnf2));TRY(wr(0x28,cnf3));
  uint8_t timing[3];TRY(read_regs(0x28,timing,3));
- if(timing[0]!=3||timing[1]!=0xac||timing[2]!=0)return ESP_ERR_INVALID_RESPONSE;
- // Accept standard and C.extended C.frames; rollover RXB0 to RXB1.
+ if(timing[0]!=cnf3||timing[1]!=cnf2||timing[2]!=cnf1)return ESP_ERR_INVALID_RESPONSE;
+ // Accept standard and extended frames; rollover RXB0 to RXB1.
  TRY(wr(0x60,0x64));TRY(wr(0x70,0x60));
  TRY(wr(0x2c,0));TRY(wr(0x2b,3));
  TRY(modify(0x0f,0xe0,0x60));
@@ -178,7 +184,7 @@ void can_mcp_regs(void){
 void can_mcp_report(void){
  printf("CS1 GPIO%d=%d gap_us=%u\n",CAN_SPI_CS1,gpio_get_level(CAN_SPI_CS1),gap_us);
  printf("CAN%u SPI=%s hw_pass=%u hw_fail=%u sw_pass=%u sw_fail=%u\n",active+2,soft?"software":"hardware",C.hw_pass,C.hw_fail,C.sw_pass,C.sw_fail);
- printf("CAN%u ready=%d frames=%u ext=%u rtr=%u overflow_events=%u spi_errors=%u",active+2,C.ready,C.frames,C.extended,C.remote,C.overruns,C.errors);
+ printf("CAN%u rate=%u kbps ready=%d frames=%u ext=%u rtr=%u overflow_events=%u spi_errors=%u",active+2,rates[active],C.ready,C.frames,C.extended,C.remote,C.overruns,C.errors);
  if(C.ready){uint8_t mode,e;if(read_regs(0x0e,&mode,1)==ESP_OK&&read_regs(0x2d,&e,1)==ESP_OK)printf(" mode=0x%02X EFLG=0x%02X INT=%d",mode&0xe0,e,gpio_get_level(IRQ));}
  puts("");
 }
