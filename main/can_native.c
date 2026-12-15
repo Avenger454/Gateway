@@ -2,15 +2,19 @@
 #include "can_config.h"
 #include "driver/twai.h"
 #include "esp_log.h"
+#include "esp_timer.h"
 #include <stdint.h>
 #include <stdio.h>
 static const char *TAG="native_can";
 static bool ready;
 static uint64_t frames,extended,rtr;
 static unsigned shown;
+static uint64_t last_frames;
+static int64_t last_tick;
+static double fps,peak_fps;
 static bool log_frames=true;
 void can_native_set_log(bool enabled){log_frames=enabled;}
-void can_native_tick(void){shown=0;}
+void can_native_tick(void){int64_t now=esp_timer_get_time();if(last_tick&&now>last_tick){fps=(frames-last_frames)*1000000.0/(now-last_tick);if(fps>peak_fps)peak_fps=fps;}last_tick=now;last_frames=frames;shown=0;}
 esp_err_t can_native_init(unsigned rate){
  if(!CAN_TWAI_ENABLED)return ESP_ERR_NOT_SUPPORTED;
  twai_general_config_t g=TWAI_GENERAL_CONFIG_DEFAULT(CAN_TWAI_TX,CAN_TWAI_RX,TWAI_MODE_LISTEN_ONLY);
@@ -27,7 +31,7 @@ esp_err_t can_native_init(unsigned rate){
  esp_err_t e=twai_driver_install(&g,&t,&f);
  if(e!=ESP_OK)return e;
  e=twai_start();if(e!=ESP_OK){twai_driver_uninstall();return e;}
- ready=true;ESP_LOGI(TAG,"TWAI listen-only %u kbps TX=%d RX=%d",rate,CAN_TWAI_TX,CAN_TWAI_RX);return ESP_OK;
+ last_tick=esp_timer_get_time();ready=true;ESP_LOGI(TAG,"TWAI listen-only %u kbps TX=%d RX=%d",rate,CAN_TWAI_TX,CAN_TWAI_RX);return ESP_OK;
 }
 void can_native_poll(void){
  if(!ready)return;
@@ -44,5 +48,5 @@ void can_native_poll(void){
 void can_native_report(void){
  if(!ready){ESP_LOGW(TAG,"CAN not initialized");return;}
  twai_status_info_t s;
- if(twai_get_status_info(&s)==ESP_OK)ESP_LOGI(TAG,"frames=%llu ext=%llu rtr=%llu queued=%lu missed=%lu overrun=%lu bus_errors=%lu REC=%lu TEC=%lu state=%d",(unsigned long long)frames,(unsigned long long)extended,(unsigned long long)rtr,(unsigned long)s.msgs_to_rx,(unsigned long)s.rx_missed_count,(unsigned long)s.rx_overrun_count,(unsigned long)s.bus_error_count,(unsigned long)s.rx_error_counter,(unsigned long)s.tx_error_counter,(int)s.state);
+ if(twai_get_status_info(&s)==ESP_OK)ESP_LOGI(TAG,"frames=%llu ext=%llu rtr=%llu fps=%.1f peak_fps=%.1f queued=%lu missed=%lu overrun=%lu bus_errors=%lu REC=%lu TEC=%lu state=%d",(unsigned long long)frames,(unsigned long long)extended,(unsigned long long)rtr,fps,peak_fps,(unsigned long)s.msgs_to_rx,(unsigned long)s.rx_missed_count,(unsigned long)s.rx_overrun_count,(unsigned long)s.bus_error_count,(unsigned long)s.rx_error_counter,(unsigned long)s.tx_error_counter,(int)s.state);
 }
