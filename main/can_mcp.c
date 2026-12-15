@@ -12,21 +12,26 @@
 #include <string.h>
 #define TAG "can2"
 static spi_device_handle_t dev;
-static bool ready, logging, raw, soft, transport_ok;
+static bool raw, soft, transport_ok;
+typedef struct { bool ready,logging; unsigned hw_pass,hw_fail,sw_pass,sw_fail,errors,frames,extended,remote,overruns,logged; int64_t log_epoch; } channel_t;
+static channel_t channels[2];
+static unsigned active;
+#define C (channels[active])
+#define CS (active?CAN_SPI_CS1:CAN_SPI_CS)
+#define IRQ (active?CAN_SPI_INT1:CAN_SPI_INT)
+void can_mcp_channel(unsigned channel){if(channel<2)active=channel;}
 static unsigned gap_us=100;
-static unsigned hw_pass,hw_fail,sw_pass,sw_fail;
+
 static int test_step=-1;
 static int64_t test_due;
 static const int test_pins[]={CAN_SPI_CS,CAN_SPI_SCK,CAN_SPI_MOSI};
-static unsigned errors, frames, extended, remote, overruns;
-static int64_t log_epoch;
-static unsigned logged;
+
 static esp_err_t transfer(const uint8_t *tx,uint8_t *rx,unsigned n){
  spi_transaction_t t={.length=n*8,.tx_buffer=tx,.rx_buffer=rx};
  if(!transport_ok)return ESP_ERR_INVALID_STATE;
- gpio_set_level(CAN_SPI_CS1,1);
+ gpio_set_level(CAN_SPI_CS,1);gpio_set_level(CAN_SPI_CS1,1);
  esp_rom_delay_us(gap_us);
- gpio_set_level(CAN_SPI_CS,0);esp_rom_delay_us(5);
+ gpio_set_level(CS,0);esp_rom_delay_us(5);
  esp_err_t e=ESP_OK;
  if(soft){
   for(unsigned i=0;i<n;i++){
@@ -43,9 +48,9 @@ static esp_err_t transfer(const uint8_t *tx,uint8_t *rx,unsigned n){
    if(rx)rx[i]=v;
   }
  }else e=spi_device_polling_transmit(dev,&t);
- esp_rom_delay_us(5);gpio_set_level(CAN_SPI_CS,1);
+ esp_rom_delay_us(5);gpio_set_level(CS,1);
  if(raw){printf("SPI TX:");for(unsigned i=0;i<n;i++)printf(" %02X",tx[i]);if(rx){printf(" RX:");for(unsigned i=0;i<n;i++)printf(" %02X",rx[i]);}printf(" %s\n",esp_err_to_name(e));}
- if(e!=ESP_OK)errors++;
+ if(e!=ESP_OK)C.errors++;
  return e;
 }
 static esp_err_t read_regs(uint8_t a,uint8_t *out,unsigned n){
@@ -72,7 +77,7 @@ static esp_err_t configure(void){
  TRY(wr(0x2a,0x00));TRY(wr(0x29,0xac));TRY(wr(0x28,0x03));
  uint8_t timing[3];TRY(read_regs(0x28,timing,3));
  if(timing[0]!=3||timing[1]!=0xac||timing[2]!=0)return ESP_ERR_INVALID_RESPONSE;
- // Accept standard and extended frames; rollover RXB0 to RXB1.
+ // Accept standard and C.extended C.frames; rollover RXB0 to RXB1.
  TRY(wr(0x60,0x64));TRY(wr(0x70,0x60));
  TRY(wr(0x2c,0));TRY(wr(0x2b,3));
  TRY(modify(0x0f,0xe0,0x60));
@@ -92,7 +97,7 @@ esp_err_t can_mcp_deselect_second(void){
 static esp_err_t setup_transport(void){
  TRY(can_mcp_deselect_second());
  transport_ok=false;
- TRY(gpio_reset_pin(CAN_SPI_CS));TRY(gpio_set_direction(CAN_SPI_CS,GPIO_MODE_OUTPUT));TRY(gpio_set_level(CAN_SPI_CS,1));
+ TRY(gpio_reset_pin(CAN_SPI_CS));TRY(gpio_set_level(CAN_SPI_CS,1));TRY(gpio_set_direction(CAN_SPI_CS,GPIO_MODE_INPUT_OUTPUT));
  if(soft){
   TRY(gpio_reset_pin(CAN_SPI_SCK));TRY(gpio_reset_pin(CAN_SPI_MOSI));TRY(gpio_reset_pin(CAN_SPI_MISO));
   TRY(gpio_set_direction(CAN_SPI_SCK,GPIO_MODE_OUTPUT));TRY(gpio_set_direction(CAN_SPI_MOSI,GPIO_MODE_OUTPUT));
@@ -104,24 +109,24 @@ static esp_err_t setup_transport(void){
  spi_device_interface_config_t cfg={.clock_speed_hz=100000,.mode=0,.spics_io_num=-1,.queue_size=1};
  esp_err_t add=spi_bus_add_device(SPI2_HOST,&cfg,&dev);if(add!=ESP_OK){spi_bus_free(SPI2_HOST);return add;}
  }
- gpio_config_t irq={.pin_bit_mask=1ULL<<CAN_SPI_INT,.mode=GPIO_MODE_INPUT,.pull_up_en=GPIO_PULLUP_ENABLE};
+ gpio_config_t irq={.pin_bit_mask=(1ULL<<CAN_SPI_INT)|(1ULL<<CAN_SPI_INT1),.mode=GPIO_MODE_INPUT,.pull_up_en=GPIO_PULLUP_ENABLE};
  TRY(gpio_config(&irq));
  transport_ok=true;return ESP_OK;
 }
 static esp_err_t attempt(void){
- ready=false;esp_err_t e=configure();ready=e==ESP_OK;
- if(soft){if(ready)sw_pass++;else sw_fail++;}else{if(ready)hw_pass++;else hw_fail++;}
+ C.ready=false;esp_err_t e=configure();C.ready=e==ESP_OK;
+ if(soft){if(C.ready)C.sw_pass++;else C.sw_fail++;}else{if(C.ready)C.hw_pass++;else C.hw_fail++;}
  return e;
 }
 esp_err_t can_mcp_init(void){
  TRY(setup_transport());
- esp_err_t e=attempt();
- if(ready)ESP_LOGI(TAG,"MCP2515 listen-only, SPI %s",soft?"software 10 kHz":"hardware 100 kHz");
- return e;
+ unsigned previous=active;active=0;esp_err_t e=attempt();printf("CAN2 init: %s\n",esp_err_to_name(e));
+ active=1;esp_err_t e1=attempt();printf("CAN3 init: %s\n",esp_err_to_name(e1));active=previous;
+ return e!=ESP_OK?e:e1;
 }
 static esp_err_t release_transport(void){
- ready=false;transport_ok=false;
- gpio_set_level(CAN_SPI_CS,1);
+ channels[0].ready=false;channels[1].ready=false;transport_ok=false;
+ gpio_set_level(CAN_SPI_CS,1);gpio_set_level(CAN_SPI_CS1,1);
  if(dev){TRY(spi_bus_remove_device(dev));dev=NULL;TRY(spi_bus_free(SPI2_HOST));}
  return ESP_OK;
 }
@@ -135,8 +140,8 @@ void can_mcp_repeat(void){
  for(unsigned i=0;i<10;i++){esp_err_t e=attempt();printf("Trial %u: %s\n",i+1,esp_err_to_name(e));vTaskDelay(1);}
  can_mcp_report();
 }
-void can_mcp_set_log(bool enabled){logging=enabled;}
-void can_mcp_poll(void){
+void can_mcp_set_log(bool enabled){C.logging=enabled;}
+static void poll_channel(void){
  if(test_step>=0){
   if(esp_timer_get_time()<test_due)return;
   if(test_step>0)gpio_set_level(test_pins[(test_step-1)/2],(test_step-1)/2==0?1:0);
@@ -144,7 +149,7 @@ void can_mcp_poll(void){
   int pin=test_pins[test_step/2],level=test_step%2;
   gpio_set_level(pin,level);printf("GPIO%d = %d for 5 seconds\n",pin,level);test_step++;test_due=esp_timer_get_time()+5000000;return;
  }
- if(!ready||soft)return; // software transport is diagnostic only; no continuous polling
+ if(!C.ready||soft)return; // software transport is diagnostic only; no continuous polling
  for(unsigned i=0;i<8;i++){
   uint8_t f;if(read_regs(0x2c,&f,1)!=ESP_OK)return;
   if(!(f&3))break;
@@ -155,13 +160,13 @@ void can_mcp_poll(void){
   if(ext)id=(id<<18)|((uint32_t)(r[2]&3)<<16)|((uint32_t)r[3]<<8)|r[4];
   unsigned dlc=r[5]&15;if(dlc>8)dlc=8;
   if(modify(0x2c,1u<<b,0)!=ESP_OK)return;
-  frames++;extended+=ext;remote+=rtr;
+  C.frames++;C.extended+=ext;C.remote+=rtr;
   int64_t now=esp_timer_get_time();
-  if(now-log_epoch>=1000000){log_epoch=now;logged=0;}
-  if(logging&&logged<5){logged++;printf("CAN2 id=%08lx ext=%d rtr=%d dlc=%u",(unsigned long)id,ext,rtr,dlc);if(!rtr)for(unsigned j=0;j<dlc;j++)printf(" %02X",r[6+j]);puts("");}
+  if(now-C.log_epoch>=1000000){C.log_epoch=now;C.logged=0;}
+  if(C.logging&&C.logged<5){C.logged++;printf("CAN%u id=%08lx ext=%d rtr=%d dlc=%u",active+2,(unsigned long)id,ext,rtr,dlc);if(!rtr)for(unsigned j=0;j<dlc;j++)printf(" %02X",r[6+j]);puts("");}
  }
  uint8_t e;if(read_regs(0x2d,&e,1)==ESP_OK&&(e&0xc0)){
-  overruns++;modify(0x2d,0xc0,0);
+  C.overruns++;modify(0x2d,0xc0,0);
  }
 }
 void can_mcp_regs(void){
@@ -172,16 +177,16 @@ void can_mcp_regs(void){
 }
 void can_mcp_report(void){
  printf("CS1 GPIO%d=%d gap_us=%u\n",CAN_SPI_CS1,gpio_get_level(CAN_SPI_CS1),gap_us);
- printf("SPI=%s hw_pass=%u hw_fail=%u sw_pass=%u sw_fail=%u\n",soft?"software":"hardware",hw_pass,hw_fail,sw_pass,sw_fail);
- printf("CAN2 ready=%d frames=%u ext=%u rtr=%u overflow_events=%u spi_errors=%u",ready,frames,extended,remote,overruns,errors);
- if(ready){uint8_t mode,e;if(read_regs(0x0e,&mode,1)==ESP_OK&&read_regs(0x2d,&e,1)==ESP_OK)printf(" mode=0x%02X EFLG=0x%02X INT=%d",mode&0xe0,e,gpio_get_level(CAN_SPI_INT));}
+ printf("CAN%u SPI=%s hw_pass=%u hw_fail=%u sw_pass=%u sw_fail=%u\n",active+2,soft?"software":"hardware",C.hw_pass,C.hw_fail,C.sw_pass,C.sw_fail);
+ printf("CAN%u ready=%d frames=%u ext=%u rtr=%u overflow_events=%u spi_errors=%u",active+2,C.ready,C.frames,C.extended,C.remote,C.overruns,C.errors);
+ if(C.ready){uint8_t mode,e;if(read_regs(0x0e,&mode,1)==ESP_OK&&read_regs(0x2d,&e,1)==ESP_OK)printf(" mode=0x%02X EFLG=0x%02X INT=%d",mode&0xe0,e,gpio_get_level(IRQ));}
  puts("");
 }
 
 void can_mcp_test(void){
  if(!transport_ok||test_step>=0){puts("CAN2 SPI unavailable or GPIO test active");return;}
  raw=true;esp_err_t e=attempt();raw=false;
- printf("CAN2 test: %s\n",esp_err_to_name(e));
+ printf("CAN%u test: %s\n",active+2,esp_err_to_name(e));
 }
 void can_mcp_raw(void){
  if(!transport_ok||test_step>=0){puts("CAN2 SPI unavailable");return;}
@@ -189,15 +194,16 @@ void can_mcp_raw(void){
 }
 void can_mcp_pins(void){
  if(!transport_ok||test_step>=0){puts("CAN2 SPI unavailable");return;}
- gpio_set_level(CAN_SPI_CS,1);
+ gpio_set_level(CAN_SPI_CS,1);gpio_set_level(CAN_SPI_CS1,1);
  gpio_set_pull_mode(CAN_SPI_MISO,GPIO_PULLUP_ONLY);esp_rom_delay_us(100);int up=gpio_get_level(CAN_SPI_MISO);
  gpio_set_pull_mode(CAN_SPI_MISO,GPIO_PULLDOWN_ONLY);esp_rom_delay_us(100);int down=gpio_get_level(CAN_SPI_MISO);
  gpio_set_pull_mode(CAN_SPI_MISO,GPIO_FLOATING);
- printf("MISO CS high: pullup=%d pulldown=%d INT=%d\n",up,down,gpio_get_level(CAN_SPI_INT));
+ printf("MISO CS high: pullup=%d pulldown=%d INT=%d\n",up,down,gpio_get_level(IRQ));
 }
 void can_mcp_gpio_test(void){
+ if(active){puts("GPIO test is CAN2 only");return;}
  if(!transport_ok||test_step>=0){puts("CAN2 SPI unavailable or test active");return;}
- ready=false;
+ C.ready=false;
  esp_err_t e=release_transport();if(e!=ESP_OK){printf("SPI release: %s\n",esp_err_to_name(e));return;}
  for(unsigned i=0;i<3;i++){gpio_reset_pin(test_pins[i]);gpio_set_direction(test_pins[i],GPIO_MODE_OUTPUT);gpio_set_level(test_pins[i],i==0?1:0);}
  test_step=0;test_due=0;puts("GPIO test starting; measure at MCP2515, CAN bus disconnected");
@@ -209,7 +215,7 @@ void can_mcp_delay(unsigned us){
 }
 void can_mcp_patterns(bool reverse){
  if(!transport_ok||test_step>=0){puts("CAN2 SPI unavailable");return;}
- ready=false;
+ C.ready=false;
  const uint8_t patterns[]={0x55,0xaa,0x00,0xff,0x33,0xcc};
  unsigned passed=0,failed=0;
  raw=true;
@@ -237,3 +243,6 @@ void can_mcp_patterns(bool reverse){
  printf("Patterns: pass=%u fail=%u of 6; restoring configuration\n",passed,failed);
  e=attempt();printf("Restore: %s\n",esp_err_to_name(e));
 }
+
+void can_mcp_poll(void){unsigned previous=active;active=0;bool testing=test_step>=0;poll_channel();if(!testing){active=1;poll_channel();}active=previous;}
+void can_mcp_report_all(void){unsigned previous=active;active=0;can_mcp_report();active=1;can_mcp_report();active=previous;}
