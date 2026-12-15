@@ -25,3 +25,5 @@ void can_mcp_report_all(void);
 esp_err_t can_mcp_set_rates(unsigned rate2,unsigned rate3);
 
 void can_mcp_tick(void);
+
+void can_mcp_speed(unsigned khz);
