@@ -7,7 +7,9 @@
 #include <stdint.h>
 #include <stdio.h>
 static const char *TAG="native_can";
-static bool ready;
+static bool ready,installed;
+static unsigned current_rate,profile,sjw_override;
+static twai_timing_config_t active_timing;
 static bench_t bench;
 static uint32_t base_missed,base_overrun,base_errors;
 static uint64_t frames,extended,rtr;
@@ -30,11 +32,23 @@ esp_err_t can_native_init(unsigned rate){
  case 1000:t=(twai_timing_config_t)TWAI_TIMING_CONFIG_1MBITS();break;
  default:return ESP_ERR_INVALID_ARG;
  }
+ if(profile){
+  unsigned tq=20;
+  unsigned seg2=profile==75?5:profile==85?3:profile==875?2:4;
+  if(profile==875)tq=16;
+  // ESP32-S3 TWAI APB clock is 80 MHz; BRP must be even.
+  unsigned brp=80000/(rate*tq);
+  if(80000%(rate*tq)||brp<2||brp>128||(brp&1)||tq-1-seg2>16)return ESP_ERR_INVALID_ARG;
+  t.brp=brp;t.tseg_1=tq-1-seg2;t.tseg_2=seg2;t.sjw=1;
+ }
+ if(sjw_override){if(sjw_override>t.tseg_2)return ESP_ERR_INVALID_ARG;t.sjw=sjw_override;}
  twai_filter_config_t f=TWAI_FILTER_CONFIG_ACCEPT_ALL();
  esp_err_t e=twai_driver_install(&g,&t,&f);
  if(e!=ESP_OK)return e;
- e=twai_start();if(e!=ESP_OK){twai_driver_uninstall();return e;}
- last_tick=esp_timer_get_time();ready=true;ESP_LOGI(TAG,"TWAI listen-only %u kbps TX=%d RX=%d",rate,CAN_TWAI_TX,CAN_TWAI_RX);return ESP_OK;
+ installed=true;
+ e=twai_start();if(e!=ESP_OK){if(twai_driver_uninstall()==ESP_OK)installed=false;return e;}
+ current_rate=rate;active_timing=t;base_missed=base_overrun=base_errors=0;
+ last_tick=esp_timer_get_time();last_frames=frames;ready=true;ESP_LOGI(TAG,"TWAI listen-only %u kbps TX=%d RX=%d",rate,CAN_TWAI_TX,CAN_TWAI_RX);return ESP_OK;
 }
 void can_native_poll(void){
  if(!ready)return;
@@ -58,3 +72,25 @@ void can_native_report(void){
 
 void can_native_bench(bool enabled){bench_reset(&bench,enabled);}
 void can_native_clear_stats(void){twai_status_info_t s;if(ready&&twai_get_status_info(&s)==ESP_OK){base_missed=s.rx_missed_count;base_overrun=s.rx_overrun_count;base_errors=s.bus_error_count;}frames=extended=rtr=last_frames=0;fps=peak_fps=0;last_tick=esp_timer_get_time();shown=0;}
+
+void can_native_timing_report(void){
+ if(!ready){puts("ERR native CAN not running");return;}
+ unsigned tq=1+active_timing.tseg_1+active_timing.tseg_2;
+ printf("CAN1 timing rate=%u kbps profile=%u BRP=%u TSEG1=%u TSEG2=%u SJW=%u sample=%.2f%% triple=%d\n",current_rate,profile,(unsigned)active_timing.brp,(unsigned)active_timing.tseg_1,(unsigned)active_timing.tseg_2,(unsigned)active_timing.sjw,100.0*(1+active_timing.tseg_1)/tq,active_timing.triple_sampling);
+}
+esp_err_t can_native_retime(unsigned rate,unsigned next_profile,unsigned next_sjw){
+ if(next_profile!=0&&next_profile!=75&&next_profile!=85&&next_profile!=875)return ESP_ERR_INVALID_ARG;
+ if(next_sjw>4)return ESP_ERR_INVALID_ARG;
+ if(next_profile){unsigned tq=next_profile==875?16:20;unsigned seg2=next_profile==75?5:next_profile==85?3:2;unsigned brp=80000/(rate*tq);if(80000%(rate*tq)||brp<2||brp>128||(brp&1)||next_sjw>seg2)return ESP_ERR_INVALID_ARG;}
+ unsigned old_profile=profile,old_sjw=sjw_override;
+ if(ready){esp_err_t e=twai_stop();if(e!=ESP_OK)return e;ready=false;}
+ if(installed){esp_err_t e=twai_driver_uninstall();if(e!=ESP_OK)return e;installed=false;}
+ profile=next_profile;sjw_override=next_sjw;
+ esp_err_t e=can_native_init(rate);
+ if(e!=ESP_OK){profile=old_profile;sjw_override=old_sjw;if(!installed){esp_err_t restore=can_native_init(rate);printf("Timing rollback: %s\n",esp_err_to_name(restore));}}
+ can_native_clear_stats();bench_reset(&bench,bench.enabled);
+ return e;
+}
+bool can_native_ready(void){return ready;}
+unsigned can_native_profile(void){return profile;}
+unsigned can_native_sjw_override(void){return sjw_override;}
