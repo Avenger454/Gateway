@@ -43,6 +43,8 @@ esp_err_t can_mcp_set_rates(unsigned rate2,unsigned rate3){if(!rate_valid(rate2)
 void can_mcp_channel(unsigned channel){if(channel<2)active=channel;}
 static unsigned gap_us=0;
 static bool prefer_rx1[2];
+static bool alternate_buffers=false;
+static unsigned rx_count[2][2];
 static unsigned spi_khz=250;
 
 static int test_step=-1;
@@ -204,9 +206,10 @@ static void poll_channel(void){
   if(f==0xff){C.invalid_reads++;break;}
   if(!(f&3))break;
   if(i==0&&irq_high&&gpio_get_level(IRQ))irq_mismatch[active]++;
-  unsigned b=(f&3)==3?(prefer_rx1[active]?1:0):((f&1)?0:1);uint8_t r[14];
+  unsigned b=alternate_buffers&&(f&3)==3?(prefer_rx1[active]?1:0):((f&1)?0:1);uint8_t r[14];
   if(read_rx(b,r)!=ESP_OK)return;
   prefer_rx1[active]=(b==0);
+  rx_count[active][b]++;
   bool ext=(r[2]&8)!=0;
   bool rtr=ext?(r[5]&0x40)!=0:(r[2]&0x10)!=0;
   uint32_t id=((uint32_t)r[1]<<3)|(r[2]>>5);
@@ -240,6 +243,7 @@ void can_mcp_report(void){
  printf("CAN%u rate=%u kbps ready=%d frames=%u ext=%u rtr=%u overflow_events=%u spi_errors=%u",active+2,rates[active],C.ready,C.frames,C.extended,C.remote,C.overruns,C.errors);
  printf(" fps=%.1f peak_fps=%.1f suspect_reads=%u",C.fps,C.peak_fps,C.invalid_reads);
  printf(" RXB0_overflow=%u RXB1_overflow=%u service_avg_us=%.1f service_max_us=%lld",overflow0[active],overflow1[active],service_count[active]?(double)service_sum[active]/service_count[active]:0.0,(long long)service_max[active]);
+ printf(" buffer_policy=%s RXB0_reads=%u RXB1_reads=%u",alternate_buffers?"alternate":"rx0",rx_count[active][0],rx_count[active][1]);
  bench_report(&bench[active]);
  printf(" irq_mismatch=%u queue_depth=%u queue_peak=%u queue_drops=%u",irq_mismatch[active],rx_queue[active]?(unsigned)uxQueueMessagesWaiting(rx_queue[active]):0,queue_peak[active],queue_drops[active]);
  if(C.ready){uint8_t mode,e,counts[2];if(read_regs(0x0e,&mode,1)==ESP_OK&&read_regs(0x2d,&e,1)==ESP_OK)printf(" mode=0x%02X EFLG=0x%02X INT=%d",mode&0xe0,e,gpio_get_level(IRQ));
@@ -318,6 +322,8 @@ void can_mcp_tick(void){
 
 void can_mcp_bench(bool enabled){for(unsigned i=0;i<2;i++){bench_reset(&bench[i],enabled);}printf("MCP bench validation %s; expected sequence starts at zero\n",enabled?"on":"off");}
 void can_mcp_clear_stats(void){
- for(unsigned i=0;i<2;i++){channel_t *p=&channels[i];p->frames=p->extended=p->remote=p->overruns=p->errors=p->invalid_reads=p->last_frames=0;p->fps=p->peak_fps=0;p->last_tick=esp_timer_get_time();service_sum[i]=service_count[i]=0;service_last[i]=service_max[i]=0;overflow0[i]=overflow1[i]=irq_mismatch[i]=queue_drops[i]=queue_peak[i]=0;}
+ for(unsigned i=0;i<2;i++){channel_t *p=&channels[i];rx_count[i][0]=rx_count[i][1]=0;prefer_rx1[i]=false;p->frames=p->extended=p->remote=p->overruns=p->errors=p->invalid_reads=p->last_frames=0;p->fps=p->peak_fps=0;p->last_tick=esp_timer_get_time();service_sum[i]=service_count[i]=0;service_last[i]=service_max[i]=0;overflow0[i]=overflow1[i]=irq_mismatch[i]=queue_drops[i]=queue_peak[i]=0;}
  puts("MCP statistics cleared; stop traffic before reset");
 }
+
+void can_mcp_buffer_policy(bool alternate){alternate_buffers=alternate;prefer_rx1[0]=prefer_rx1[1]=false;printf("Shared MCP buffer policy=%s\n",alternate?"alternate":"rx0");}
