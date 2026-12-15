@@ -39,12 +39,18 @@ static void reset_trip(unsigned i){
  else printf("ERR trip reset: %s\n",esp_err_to_name(e));
 }
 static void command(const char *s){
- if(!strcmp(s,"help"))puts("help | version | status | can status | can log on/off | can2 status | can2 regs | can2 log on/off | can2 test | can2 reset | can2 raw | can2 pins | can2 gpio test | can2 spi hw/sw | can2 repeat | diag on/off | config | can bitrate 125/250/500/1000 | trip status | trip reset a/b | trip recover confirm");
+ if(!strcmp(s,"help"))puts("help | version | status | can status | can log on/off | can2 status | can2 regs | can2 log on/off | can2 test | can2 reset | can2 raw | can2 pins | can2 gpio test | can2 spi hw/sw | can2 repeat | can2 patterns | can2 patterns reverse | can2 gap 0/100/1000/10000 | diag on/off | config | can bitrate 125/250/500/1000 | trip status | trip reset a/b | trip recover confirm");
  else if(!strcmp(s,"version"))printf("Firmware %s\n",esp_app_get_description()->version);
  else if(!strcmp(s,"status"))status_requested=true;
  else if(!strcmp(s,"can2 spi hw"))can_mcp_select(false);
  else if(!strcmp(s,"can2 spi sw"))can_mcp_select(true);
  else if(!strcmp(s,"can2 repeat"))can_mcp_repeat();
+ else if(!strcmp(s,"can2 patterns"))can_mcp_patterns(false);
+ else if(!strcmp(s,"can2 patterns reverse"))can_mcp_patterns(true);
+ else if(!strcmp(s,"can2 gap 0"))can_mcp_delay(0);
+ else if(!strcmp(s,"can2 gap 100"))can_mcp_delay(100);
+ else if(!strcmp(s,"can2 gap 1000"))can_mcp_delay(1000);
+ else if(!strcmp(s,"can2 gap 10000"))can_mcp_delay(10000);
  else if(!strcmp(s,"can2 test")||!strcmp(s,"can2 reset"))can_mcp_test();
  else if(!strcmp(s,"can2 raw"))can_mcp_raw();
  else if(!strcmp(s,"can2 pins"))can_mcp_pins();
@@ -80,6 +86,7 @@ static void command(const char *s){
  else puts("ERR unknown command; type help");
 }
 void app_main(void){
+ esp_err_t cs1_result=can_mcp_deselect_second();ESP_LOGI(TAG,"CS1 deselect: %s",esp_err_to_name(cs1_result));
  i2c_master_bus_handle_t bus;
  i2c_master_bus_config_t i2c={.i2c_port=I2C_NUM_0,.sda_io_num=8,.scl_io_num=9,.clk_source=I2C_CLK_SRC_DEFAULT,.glitch_ignore_cnt=7,.flags.enable_internal_pullup=true};
  ESP_ERROR_CHECK(i2c_new_master_bus(&i2c,&bus));
