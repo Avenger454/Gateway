@@ -4,6 +4,7 @@
 #include "driver/gpio.h"
 #include "freertos/FreeRTOS.h"
 #include "freertos/task.h"
+#include "freertos/queue.h"
 #include "esp_timer.h"
 #include "esp_rom_sys.h"
 #include "esp_log.h"
@@ -23,6 +24,14 @@ static int64_t last_register_poll[2];
 static unsigned irq_mismatch[2];
 #define FALLBACK_POLL_US 2000
 static unsigned active;
+static QueueHandle_t rx_queue[2];
+static unsigned queue_drops[2],queue_peak[2];
+esp_err_t can_mcp_queues_init(void){
+ for(unsigned i=0;i<2;i++){rx_queue[i]=xQueueCreate(256,sizeof(can_mcp_frame_t));if(!rx_queue[i]){for(unsigned j=0;j<i;j++){vQueueDelete(rx_queue[j]);rx_queue[j]=NULL;}return ESP_ERR_NO_MEM;}}
+ return ESP_OK;
+}
+bool can_mcp_receive(unsigned channel,can_mcp_frame_t *frame){return channel<2&&rx_queue[channel]&&frame&&xQueueReceive(rx_queue[channel],frame,0)==pdTRUE;}
+
 static unsigned rates[2]={500,500};
 static bool rate_valid(unsigned r){return r==125||r==250||r==500||r==1000;}
 esp_err_t can_mcp_set_rates(unsigned rate2,unsigned rate3){if(!rate_valid(rate2)||!rate_valid(rate3))return ESP_ERR_INVALID_ARG;rates[0]=rate2;rates[1]=rate3;return ESP_OK;}
@@ -194,6 +203,9 @@ static void poll_channel(void){
   unsigned dlc=r[5]&15;unsigned len=dlc>8?8:dlc;
   if(modify(0x2c,1u<<b,0)!=ESP_OK)return;
   C.frames++;C.extended+=ext;C.remote+=rtr;
+  can_mcp_frame_t frame={.id=id,.extended=ext,.remote=rtr,.dlc=len,.timestamp_us=esp_timer_get_time()};
+  if(!rtr)memcpy(frame.data,r+6,len);
+  if(rx_queue[active]){if(xQueueSend(rx_queue[active],&frame,0)!=pdTRUE)queue_drops[active]++;unsigned depth=uxQueueMessagesWaiting(rx_queue[active]);if(depth>queue_peak[active])queue_peak[active]=depth;}
   int64_t now=esp_timer_get_time();
   if(now-C.log_epoch>=1000000){C.log_epoch=now;C.logged=0;}
   if(C.logging&&C.logged<5){C.logged++;printf("CAN%u id=%08lx ext=%d rtr=%d dlc=%u",active+2,(unsigned long)id,ext,rtr,dlc);if(!rtr)for(unsigned j=0;j<len;j++)printf(" %02X",r[6+j]);puts("");}
@@ -216,7 +228,7 @@ void can_mcp_report(void){
  printf("CAN%u rate=%u kbps ready=%d frames=%u ext=%u rtr=%u overflow_events=%u spi_errors=%u",active+2,rates[active],C.ready,C.frames,C.extended,C.remote,C.overruns,C.errors);
  printf(" fps=%.1f peak_fps=%.1f suspect_reads=%u",C.fps,C.peak_fps,C.invalid_reads);
  printf(" RXB0_overflow=%u RXB1_overflow=%u service_avg_us=%.1f service_max_us=%lld",overflow0[active],overflow1[active],service_count[active]?(double)service_sum[active]/service_count[active]:0.0,(long long)service_max[active]);
- printf(" irq_mismatch=%u",irq_mismatch[active]);
+ printf(" irq_mismatch=%u queue_depth=%u queue_peak=%u queue_drops=%u",irq_mismatch[active],rx_queue[active]?(unsigned)uxQueueMessagesWaiting(rx_queue[active]):0,queue_peak[active],queue_drops[active]);
  if(C.ready){uint8_t mode,e,counts[2];if(read_regs(0x0e,&mode,1)==ESP_OK&&read_regs(0x2d,&e,1)==ESP_OK)printf(" mode=0x%02X EFLG=0x%02X INT=%d",mode&0xe0,e,gpio_get_level(IRQ));
  if(read_regs(0x1c,counts,2)==ESP_OK)printf(" TEC=%u REC=%u",counts[0],counts[1]);}
  puts("");
