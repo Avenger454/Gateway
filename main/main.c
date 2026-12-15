@@ -10,6 +10,7 @@
 #include "esp_timer.h"
 #include "freertos/FreeRTOS.h"
 #include "freertos/task.h"
+#include "freertos/queue.h"
 #include "driver/uart.h"
 #include <math.h>
 #include <stdio.h>
@@ -19,7 +20,9 @@
 #include "settings.h"
 #define TAG "gateway"
 static bool diag=false,status_requested;
-static unsigned poll_ms=2;
+static unsigned poll_ms=1;
+static QueueHandle_t can_commands;
+typedef struct {char text[96];} can_command_t;
 static totals_t totals;
 static trips_t trips;
 static bool fram,trip_ok,settings_ok,can_ok;
@@ -42,9 +45,9 @@ static void reset_trip(unsigned i){
  if(e==ESP_OK)printf("OK SIM Trip %c reset\n",'A'+i);
  else printf("ERR trip reset: %s\n",esp_err_to_name(e));
 }
-static void command(const char *s){
+static void command_impl(const char *s){
  unsigned mcp_index=!strncmp(s,"can3 ",5)?1:0;
- can_mcp_channel(mcp_index);
+ if((!strncmp(s,"can2 ",5)||!strncmp(s,"can3 ",5))&&strncmp(s+5,"bitrate",7))can_mcp_channel(mcp_index);
  if(!strcmp(s,"can2 bitrate")||!strcmp(s,"can3 bitrate")){config_report();return;}
  if(!strncmp(s,"can2 bitrate ",13)||!strncmp(s,"can3 bitrate ",13)){
   const char *p=s+13;unsigned rate=!strcmp(p,"125")?125:!strcmp(p,"250")?250:!strcmp(p,"500")?500:!strcmp(p,"1000")?1000:0;
@@ -88,7 +91,7 @@ static void command(const char *s){
   if(!n)puts("ERR poll interval: 1/2/5/10 ms");
   else{poll_ms=n;printf("Poll requested=%u ms tick=%u ms\n",poll_ms,(unsigned)portTICK_PERIOD_MS);}
  }
- else if(!strcmp(s,"can all")){can_native_report();can_mcp_report_all();}
+ else if(!strcmp(s,"mcp report"))can_mcp_report_all();
  else if(!strcmp(s,"can status"))can_native_report();
  else if(!strcmp(s,"can log on")){can_native_set_log(true);puts("OK CAN log on");}
  else if(!strcmp(s,"can log off")){can_native_set_log(false);puts("OK CAN log off");}
@@ -115,6 +118,30 @@ static void command(const char *s){
  else if(!strcmp(s,"trip reset b"))reset_trip(1);
  else puts("ERR unknown command; type help");
 }
+static void enqueue_can(const char *s){
+ can_command_t cmd={0};snprintf(cmd.text,sizeof(cmd.text),"%s",s);
+ if(xQueueSend(can_commands,&cmd,0)!=pdTRUE)puts("ERR CAN command queue full");
+}
+static void command(const char *s){
+ if(!strcmp(s,"can all")){can_native_report();enqueue_can("mcp report");return;}
+ if((!strncmp(s,"can2 ",5)||!strncmp(s,"can3 ",5))&&strncmp(s+5,"bitrate",7)){enqueue_can(s);return;}
+ if(!strncmp(s,"can poll",8)){enqueue_can(s);return;}
+ command_impl(s);
+}
+static void can_worker(void *arg){
+ (void)arg;
+ esp_err_t e=can_mcp_init();ESP_LOGI(TAG,"MCP2515 init: %s",esp_err_to_name(e));
+ int64_t tick=esp_timer_get_time();
+ for(;;){
+  can_command_t cmd;
+  if(xQueueReceive(can_commands,&cmd,0)==pdTRUE)command_impl(cmd.text);
+  can_mcp_poll();
+  int64_t now=esp_timer_get_time();
+  if(now-tick>=1000000){can_mcp_tick();tick=now;}
+  TickType_t delay=(poll_ms+portTICK_PERIOD_MS-1)/portTICK_PERIOD_MS;
+  vTaskDelay(delay?delay:1);
+ }
+}
 void app_main(void){
  esp_err_t cs1_result=can_mcp_deselect_second();ESP_LOGI(TAG,"CS1 deselect: %s",esp_err_to_name(cs1_result));
  i2c_master_bus_handle_t bus;
@@ -136,10 +163,12 @@ void app_main(void){
  mcp_active[0]=mcp_saved[0];mcp_active[1]=mcp_saved[1];
  ESP_LOGI(TAG,"FRAM MCP configuration: %s; CAN2=%u CAN3=%u",esp_err_to_name(e),mcp_active[0],mcp_active[1]);
  e=can_mcp_set_rates(mcp_active[0],mcp_active[1]);
- if(e==ESP_OK){
-  e=can_mcp_init();
- }
- ESP_LOGI(TAG,"MCP2515 init: %s",esp_err_to_name(e));
+ ESP_ERROR_CHECK(e);
+ ESP_ERROR_CHECK(can_mcp_queues_init());
+ can_commands=xQueueCreate(8,sizeof(can_command_t));
+ configASSERT(can_commands);
+ BaseType_t worker=xTaskCreatePinnedToCore(can_worker,"can_rx",6144,NULL,10,NULL,1);
+ ESP_ERROR_CHECK(worker==pdPASS?ESP_OK:ESP_ERR_NO_MEM);
  ESP_LOGW(TAG,"BENCH SIMULATION ONLY: all CAN interfaces listen-only; mileage simulated");
  const fuel_config_t cfg={60,43.5,6.2};
  const vehicle_t v={.rpm=2200,.pw_ms=3.5,.dead_ms=1,.rail_gauge_psi=43.5,.map_abs_psi=14.7,.baro_abs_psi=14.7,.mph=65,.valid=true};
@@ -150,7 +179,8 @@ void app_main(void){
  while(1){
   serial_cmd_poll(command);
   can_native_poll();
-  can_mcp_poll();
+  can_mcp_frame_t frame;
+  for(unsigned i=0;i<2;i++)for(unsigned j=0;j<256&&can_mcp_receive(i,&frame);j++){} /* Bench consumer; decoding later. */
   uint8_t buf[256];int n;int64_t now=esp_timer_get_time();
   while((n=uart_read_bytes(UART_NUM_1,buf,sizeof(buf),0))>0)gps_feed(&gps,buf,n,esp_timer_get_time());
   if(adc_ok&&now-last_adc>=25000){last_adc=now;e=adc_read(channel,&volts[channel]);if(e!=ESP_OK){volts[channel]=NAN;adc_errors++;}channel=(channel+1)%4;}
@@ -159,7 +189,6 @@ void app_main(void){
    double dt=(now-last)/1e6;last=now;double gph;
    if(fuel_gph(&v,&cfg,&gph)){accumulate(&totals,&v,gph,dt);if(diag||status_requested)ESP_LOGI(TAG,"SIM mph=%.1f mpg=%.2f miles=%.4f",v.mph,gph>0?v.mph/gph:0,totals.distance_mm/1609344.0);if(fram&&storage_save(&totals)!=ESP_OK)fram_errors++;}
    can_native_tick();
-   can_mcp_tick();
    if(diag||status_requested){
    ESP_LOGI(TAG,"Peripheral status: ADC=%d FRAM=%d trips=%d",adc_ok,fram,trip_ok);
    ESP_LOGI(TAG,"ADC V: A0=%.4f A1=%.4f A2=%.4f A3=%.4f errors=%u",volts[0],volts[1],volts[2],volts[3],adc_errors);
@@ -167,12 +196,11 @@ void app_main(void){
    if(trip_ok){totals_t a=trips_value(&trips,0,&totals),b=trips_value(&trips,1,&totals);ESP_LOGI(TAG,"SIM trips A=%.4f B=%.4f miles",a.distance_mm/1609344.0,b.distance_mm/1609344.0);}
    ESP_LOGI(TAG,"FRAM write errors=%u",fram_errors);
    can_native_report();
-   can_mcp_report_all();
+   enqueue_can("mcp report");
    config_report();
    status_requested=false;
    }
   }
-  TickType_t delay_ticks=(poll_ms+portTICK_PERIOD_MS-1)/portTICK_PERIOD_MS;
-  vTaskDelay(delay_ticks?delay_ticks:1);
+  vTaskDelay(1);
  }
 }
