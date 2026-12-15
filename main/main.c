@@ -61,7 +61,7 @@ static void command_impl(const char *s){
  }
  char can_alias[96];
  if(!strncmp(s,"can3 ",5)){snprintf(can_alias,sizeof(can_alias),"can2 %s",s+5);s=can_alias;}
- if(!strcmp(s,"help"))puts("help | version | status | can status | can all | can poll 1/2/5/10/status | can log on/off | can2/can3 status (same commands) | can2 regs | can2 log on/off | can2 test | can2 reset | can2 raw | can2 pins | can2 gpio test | can2 spi hw/sw | can2 spi 100/250/500/1000 | can2 repeat | can2 patterns | can2 patterns reverse | can2 gap 0/10/25/50/100/1000/10000 | can2 bench on/off | can2 stats clear | diag on/off | config | can/can2/can3 bitrate 125/250/500/1000 | trip status | trip reset a/b | trip recover confirm");
+ if(!strcmp(s,"help"))puts("help | version | status | can status | can all | can poll 1/2/5/10/status | can log on/off | can2/can3 status (same commands) | can2 regs | can2 log on/off | can2 test | can2 reset | can2 raw | can2 pins | can2 gpio test | can2 spi hw/sw | can2 spi 100/250/500/1000 | can2 repeat | can2 patterns | can2 patterns reverse | can2 gap 0/10/25/50/100/1000/10000 | can bench on/off | can stats clear | can2 bench on/off | can2 stats clear | diag on/off | config | can/can2/can3 bitrate 125/250/500/1000 | trip status | trip reset a/b | trip recover confirm");
  else if(!strcmp(s,"version"))printf("Firmware %s\n",esp_app_get_description()->version);
  else if(!strcmp(s,"status"))status_requested=true;
  else if(!strcmp(s,"can2 spi 100"))can_mcp_speed(100);
@@ -129,6 +129,9 @@ static void enqueue_can(const char *s){
  if(xQueueSend(can_commands,&cmd,0)!=pdTRUE)puts("ERR CAN command queue full");
 }
 static void command(const char *s){
+ if(!strcmp(s,"can bench on")||!strcmp(s,"can bench off")){bool on=!strcmp(s,"can bench on");can_native_bench(on);enqueue_can(on?"can2 bench on":"can2 bench off");return;}
+ if(!strcmp(s,"can stats clear")){can_native_clear_stats();enqueue_can("can2 stats clear");return;}
+ if(!strcmp(s,"mcp report")){enqueue_can(s);return;}
  if(!strcmp(s,"can all")){can_native_report();enqueue_can("mcp report");return;}
  if((!strncmp(s,"can2 ",5)||!strncmp(s,"can3 ",5))&&strncmp(s+5,"bitrate",7)){enqueue_can(s);return;}
  if(!strncmp(s,"can poll",8)){enqueue_can(s);return;}
