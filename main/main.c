@@ -19,6 +19,7 @@
 #include "settings.h"
 #define TAG "gateway"
 static bool diag=false,status_requested;
+static unsigned poll_ms=10;
 static totals_t totals;
 static trips_t trips;
 static bool fram,trip_ok,settings_ok,can_ok;
@@ -57,7 +58,7 @@ static void command(const char *s){
  }
  char can_alias[96];
  if(!strncmp(s,"can3 ",5)){snprintf(can_alias,sizeof(can_alias),"can2 %s",s+5);s=can_alias;}
- if(!strcmp(s,"help"))puts("help | version | status | can status | can all | can log on/off | can2/can3 status (same commands) | can2 regs | can2 log on/off | can2 test | can2 reset | can2 raw | can2 pins | can2 gpio test | can2 spi hw/sw | can2 spi 100/250/500/1000 | can2 repeat | can2 patterns | can2 patterns reverse | can2 gap 0/100/1000/10000 | diag on/off | config | can/can2/can3 bitrate 125/250/500/1000 | trip status | trip reset a/b | trip recover confirm");
+ if(!strcmp(s,"help"))puts("help | version | status | can status | can all | can poll 1/2/5/10/status | can log on/off | can2/can3 status (same commands) | can2 regs | can2 log on/off | can2 test | can2 reset | can2 raw | can2 pins | can2 gpio test | can2 spi hw/sw | can2 spi 100/250/500/1000 | can2 repeat | can2 patterns | can2 patterns reverse | can2 gap 0/100/1000/10000 | diag on/off | config | can/can2/can3 bitrate 125/250/500/1000 | trip status | trip reset a/b | trip recover confirm");
  else if(!strcmp(s,"version"))printf("Firmware %s\n",esp_app_get_description()->version);
  else if(!strcmp(s,"status"))status_requested=true;
  else if(!strcmp(s,"can2 spi 100"))can_mcp_speed(100);
@@ -81,6 +82,12 @@ static void command(const char *s){
  else if(!strcmp(s,"can2 regs"))can_mcp_regs();
  else if(!strcmp(s,"can2 log on")){can_mcp_set_log(true);printf("OK CAN%u log on\n",mcp_index+2);}
  else if(!strcmp(s,"can2 log off")){can_mcp_set_log(false);printf("OK CAN%u log off\n",mcp_index+2);}
+ else if(!strcmp(s,"can poll status"))printf("Poll requested=%u ms tick=%u ms\n",poll_ms,(unsigned)portTICK_PERIOD_MS);
+ else if(!strncmp(s,"can poll ",9)){
+  const char *p=s+9;unsigned n=!strcmp(p,"1")?1:!strcmp(p,"2")?2:!strcmp(p,"5")?5:!strcmp(p,"10")?10:0;
+  if(!n)puts("ERR poll interval: 1/2/5/10 ms");
+  else{poll_ms=n;printf("Poll requested=%u ms tick=%u ms\n",poll_ms,(unsigned)portTICK_PERIOD_MS);}
+ }
  else if(!strcmp(s,"can all")){can_native_report();can_mcp_report_all();}
  else if(!strcmp(s,"can status"))can_native_report();
  else if(!strcmp(s,"can log on")){can_native_set_log(true);puts("OK CAN log on");}
@@ -165,6 +172,7 @@ void app_main(void){
    status_requested=false;
    }
   }
-  vTaskDelay(pdMS_TO_TICKS(10)>0?pdMS_TO_TICKS(10):1);
+  TickType_t delay_ticks=(poll_ms+portTICK_PERIOD_MS-1)/portTICK_PERIOD_MS;
+  vTaskDelay(delay_ticks?delay_ticks:1);
  }
 }
