@@ -35,3 +35,5 @@ bool can_mcp_receive(unsigned channel,can_mcp_frame_t *frame);
 
 void can_mcp_bench(bool enabled);
 void can_mcp_clear_stats(void);
+
+void can_mcp_buffer_policy(bool alternate);
