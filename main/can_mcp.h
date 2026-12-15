@@ -21,3 +21,5 @@ void can_mcp_delay(unsigned us);
 
 void can_mcp_channel(unsigned channel);
 void can_mcp_report_all(void);
+
+esp_err_t can_mcp_set_rates(unsigned rate2,unsigned rate3);
