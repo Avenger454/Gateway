@@ -57,9 +57,13 @@ static void command(const char *s){
  }
  char can_alias[96];
  if(!strncmp(s,"can3 ",5)){snprintf(can_alias,sizeof(can_alias),"can2 %s",s+5);s=can_alias;}
- if(!strcmp(s,"help"))puts("help | version | status | can status | can all | can log on/off | can2/can3 status (same commands) | can2 regs | can2 log on/off | can2 test | can2 reset | can2 raw | can2 pins | can2 gpio test | can2 spi hw/sw | can2 repeat | can2 patterns | can2 patterns reverse | can2 gap 0/100/1000/10000 | diag on/off | config | can/can2/can3 bitrate 125/250/500/1000 | trip status | trip reset a/b | trip recover confirm");
+ if(!strcmp(s,"help"))puts("help | version | status | can status | can all | can log on/off | can2/can3 status (same commands) | can2 regs | can2 log on/off | can2 test | can2 reset | can2 raw | can2 pins | can2 gpio test | can2 spi hw/sw | can2 spi 100/250/500/1000 | can2 repeat | can2 patterns | can2 patterns reverse | can2 gap 0/100/1000/10000 | diag on/off | config | can/can2/can3 bitrate 125/250/500/1000 | trip status | trip reset a/b | trip recover confirm");
  else if(!strcmp(s,"version"))printf("Firmware %s\n",esp_app_get_description()->version);
  else if(!strcmp(s,"status"))status_requested=true;
+ else if(!strcmp(s,"can2 spi 100"))can_mcp_speed(100);
+ else if(!strcmp(s,"can2 spi 250"))can_mcp_speed(250);
+ else if(!strcmp(s,"can2 spi 500"))can_mcp_speed(500);
+ else if(!strcmp(s,"can2 spi 1000"))can_mcp_speed(1000);
  else if(!strcmp(s,"can2 spi hw"))can_mcp_select(false);
  else if(!strcmp(s,"can2 spi sw"))can_mcp_select(true);
  else if(!strcmp(s,"can2 repeat"))can_mcp_repeat();
