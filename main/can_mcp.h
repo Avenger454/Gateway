@@ -1,0 +1,20 @@
+#pragma once
+#include <stdbool.h>
+#include "esp_err.h"
+esp_err_t can_mcp_init(void);
+void can_mcp_poll(void);
+void can_mcp_report(void);
+void can_mcp_regs(void);
+void can_mcp_set_log(bool enabled);
+
+void can_mcp_test(void);
+void can_mcp_raw(void);
+void can_mcp_pins(void);
+void can_mcp_gpio_test(void);
+
+void can_mcp_select(bool software);
+void can_mcp_repeat(void);
+
+esp_err_t can_mcp_deselect_second(void);
+void can_mcp_patterns(bool reverse);
+void can_mcp_delay(unsigned us);
