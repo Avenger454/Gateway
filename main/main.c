@@ -124,7 +124,10 @@ void app_main(void){
  mcp_active[0]=mcp_saved[0];mcp_active[1]=mcp_saved[1];
  ESP_LOGI(TAG,"FRAM MCP configuration: %s; CAN2=%u CAN3=%u",esp_err_to_name(e),mcp_active[0],mcp_active[1]);
  e=can_mcp_set_rates(mcp_active[0],mcp_active[1]);
- if(e==ESP_OK)e=can_mcp_init();ESP_LOGI(TAG,"MCP2515 init: %s",esp_err_to_name(e));
+ if(e==ESP_OK){
+  e=can_mcp_init();
+ }
+ ESP_LOGI(TAG,"MCP2515 init: %s",esp_err_to_name(e));
  ESP_LOGW(TAG,"BENCH SIMULATION ONLY: all CAN interfaces listen-only; mileage simulated");
  const fuel_config_t cfg={60,43.5,6.2};
  const vehicle_t v={.rpm=2200,.pw_ms=3.5,.dead_ms=1,.rail_gauge_psi=43.5,.map_abs_psi=14.7,.baro_abs_psi=14.7,.mph=65,.valid=true};
