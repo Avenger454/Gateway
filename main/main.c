@@ -5,11 +5,13 @@
 #include "trips.h"
 #include "can_config.h"
 #include "can_native.h"
+#include "can_bench.h"
 #include "can_mcp.h"
 #include "esp_log.h"
 #include "esp_timer.h"
 #include "freertos/FreeRTOS.h"
 #include "freertos/task.h"
+#include "freertos/queue.h"
 #include "driver/uart.h"
 #include <math.h>
 #include <stdio.h>
@@ -19,15 +21,22 @@
 #include "settings.h"
 #define TAG "gateway"
 static bool diag=false,status_requested;
+static unsigned poll_ms=1;
+// Owned by can_rx. Resume automatically if the bench console disconnects.
+static int64_t poll_resume_us;
+static QueueHandle_t can_commands;
+typedef struct {char text[96];} can_command_t;
 static totals_t totals;
 static trips_t trips;
 static bool fram,trip_ok,settings_ok,can_ok;
 static esp_err_t trip_load_error=ESP_ERR_INVALID_STATE;
 static unsigned active_rate=500,saved_rate=500;
 static unsigned mcp_active[2]={500,500},mcp_saved[2]={500,500};
-static bool mcp_settings_ok;
+static bool mcp_settings_ok,timing_settings_ok;
+static unsigned saved_profile,saved_sjw;
 static void config_report(void){
  printf("CAN active=%u kbps running=%d saved=%u kbps FRAM config=%s reboot_required=%d\n",active_rate,can_ok,saved_rate,settings_ok?"OK":"unavailable",active_rate!=saved_rate);
+ printf("CAN1 timing saved profile=%u sjw_override=%u FRAM=%s\n",saved_profile,saved_sjw,timing_settings_ok?"OK":"unavailable");
  for(unsigned i=0;i<2;i++)printf("CAN%u active=%u kbps saved=%u kbps FRAM config=%s reboot_required=%d\n",i+2,mcp_active[i],mcp_saved[i],mcp_settings_ok?"OK":"unavailable",mcp_active[i]!=mcp_saved[i]);
 }
 static void trip_report(void){
@@ -41,9 +50,16 @@ static void reset_trip(unsigned i){
  if(e==ESP_OK)printf("OK SIM Trip %c reset\n",'A'+i);
  else printf("ERR trip reset: %s\n",esp_err_to_name(e));
 }
-static void command(const char *s){
+static void command_impl(const char *s){
+ if(!strncmp(s,"can bench dump ",15)){
+  unsigned expected=(s[15]>='1'&&s[15]<='3'&&s[16]==' ')?bench_expected(s+17):0;
+  if(!expected)puts("ERR can bench dump <1..3> <1..65536>");
+  else if(s[15]=='1')can_native_dump(expected);
+  else can_mcp_dump(s[15]-'0',expected);
+  return;
+ }
  unsigned mcp_index=!strncmp(s,"can3 ",5)?1:0;
- can_mcp_channel(mcp_index);
+ if((!strncmp(s,"can2 ",5)||!strncmp(s,"can3 ",5))&&strncmp(s+5,"bitrate",7))can_mcp_channel(mcp_index);
  if(!strcmp(s,"can2 bitrate")||!strcmp(s,"can3 bitrate")){config_report();return;}
  if(!strncmp(s,"can2 bitrate ",13)||!strncmp(s,"can3 bitrate ",13)){
   const char *p=s+13;unsigned rate=!strcmp(p,"125")?125:!strcmp(p,"250")?250:!strcmp(p,"500")?500:!strcmp(p,"1000")?1000:0;
@@ -57,14 +73,26 @@ static void command(const char *s){
  }
  char can_alias[96];
  if(!strncmp(s,"can3 ",5)){snprintf(can_alias,sizeof(can_alias),"can2 %s",s+5);s=can_alias;}
- if(!strcmp(s,"help"))puts("help | version | status | can status | can log on/off | can2/can3 status (same commands) | can2 regs | can2 log on/off | can2 test | can2 reset | can2 raw | can2 pins | can2 gpio test | can2 spi hw/sw | can2 repeat | can2 patterns | can2 patterns reverse | can2 gap 0/100/1000/10000 | diag on/off | config | can/can2/can3 bitrate 125/250/500/1000 | trip status | trip reset a/b | trip recover confirm");
+ if(!strcmp(s,"help"))puts("help | version | status | can status | can timing | can timing default/75/85/875 | can timing save | can timing factory | can sjw 0/1/2/3/4 | can all | can poll 1/2/5/10/pause/status | can poll source rxstatus/canintf | can poll schedule fixed/adaptive | can log on/off | can2/can3 status (same commands) | can2 regs | can2 log on/off | can2 test | can2 reset | can2 raw | can2 pins | can2 gpio test | can2 spi hw/sw | can2 spi 100/250/500/1000 | can2 repeat | can2 patterns | can2 patterns reverse | can2 gap 0/10/25/50/100/1000/10000 | can bench on/off | can bench dump <channel> <expected> | can stats clear | can2 bench on/off | can2 stats clear | can2 buffer rx0/alternate | diag on/off | config | can/can2/can3 bitrate 125/250/500/1000 | trip status | trip reset a/b | trip recover confirm");
  else if(!strcmp(s,"version"))printf("Firmware %s\n",esp_app_get_description()->version);
  else if(!strcmp(s,"status"))status_requested=true;
+ else if(!strcmp(s,"can2 spi 100"))can_mcp_speed(100);
+ else if(!strcmp(s,"can2 spi 250"))can_mcp_speed(250);
+ else if(!strcmp(s,"can2 spi 500"))can_mcp_speed(500);
+ else if(!strcmp(s,"can2 spi 1000"))can_mcp_speed(1000);
  else if(!strcmp(s,"can2 spi hw"))can_mcp_select(false);
  else if(!strcmp(s,"can2 spi sw"))can_mcp_select(true);
  else if(!strcmp(s,"can2 repeat"))can_mcp_repeat();
  else if(!strcmp(s,"can2 patterns"))can_mcp_patterns(false);
  else if(!strcmp(s,"can2 patterns reverse"))can_mcp_patterns(true);
+ else if(!strcmp(s,"can2 bench on"))can_mcp_bench(true);
+ else if(!strcmp(s,"can2 bench off"))can_mcp_bench(false);
+ else if(!strcmp(s,"can2 buffer rx0"))can_mcp_buffer_policy(false);
+ else if(!strcmp(s,"can2 buffer alternate"))can_mcp_buffer_policy(true);
+ else if(!strcmp(s,"can2 stats clear"))can_mcp_clear_stats();
+ else if(!strcmp(s,"can2 gap 10"))can_mcp_delay(10);
+ else if(!strcmp(s,"can2 gap 25"))can_mcp_delay(25);
+ else if(!strcmp(s,"can2 gap 50"))can_mcp_delay(50);
  else if(!strcmp(s,"can2 gap 0"))can_mcp_delay(0);
  else if(!strcmp(s,"can2 gap 100"))can_mcp_delay(100);
  else if(!strcmp(s,"can2 gap 1000"))can_mcp_delay(1000);
@@ -75,9 +103,41 @@ static void command(const char *s){
  else if(!strcmp(s,"can2 gpio test"))can_mcp_gpio_test();
  else if(!strcmp(s,"can2 status"))can_mcp_report();
  else if(!strcmp(s,"can2 regs"))can_mcp_regs();
- else if(!strcmp(s,"can2 log on")){can_mcp_set_log(true);puts("OK CAN2 log on");}
- else if(!strcmp(s,"can2 log off")){can_mcp_set_log(false);puts("OK CAN2 log off");}
- else if(!strcmp(s,"can status"))can_native_report();
+ else if(!strcmp(s,"can2 log on")){can_mcp_set_log(true);printf("OK CAN%u log on\n",mcp_index+2);}
+ else if(!strcmp(s,"can2 log off")){can_mcp_set_log(false);printf("OK CAN%u log off\n",mcp_index+2);}
+ else if(!strcmp(s,"can poll pause")){
+  poll_resume_us=esp_timer_get_time()+120000000LL;
+  puts("MCP polling paused for 120 s");
+ }
+ else if(!strcmp(s,"can poll source canintf"))can_mcp_set_poll_source(true);
+ else if(!strcmp(s,"can poll source rxstatus"))can_mcp_set_poll_source(false);
+ else if(!strncmp(s,"can poll source",15))puts("ERR can poll source rxstatus/canintf");
+ else if(!strcmp(s,"can poll schedule adaptive"))can_mcp_set_schedule(true);
+ else if(!strcmp(s,"can poll schedule fixed"))can_mcp_set_schedule(false);
+ else if(!strncmp(s,"can poll schedule",17))puts("ERR can poll schedule fixed/adaptive");
+ else if(!strcmp(s,"can poll status"))printf("Poll requested=%u ms tick=%u ms paused=%d poll_source=%s schedule=%s\n",poll_ms,(unsigned)portTICK_PERIOD_MS,poll_resume_us!=0,can_mcp_poll_source(),can_mcp_schedule());
+ else if(!strncmp(s,"can poll ",9)){
+  const char *p=s+9;unsigned n=!strcmp(p,"1")?1:!strcmp(p,"2")?2:!strcmp(p,"5")?5:!strcmp(p,"10")?10:0;
+  if(!n)puts("ERR poll interval: 1/2/5/10 ms");
+  else{poll_resume_us=0;poll_ms=n;printf("Poll requested=%u ms tick=%u ms\n",poll_ms,(unsigned)portTICK_PERIOD_MS);}
+ }
+ else if(!strcmp(s,"mcp report"))can_mcp_report_all();
+ else if(!strcmp(s,"can timing"))can_native_timing_report();
+ else if(!strcmp(s,"can timing save")){
+  if(!timing_settings_ok||!can_native_ready()){puts("ERR timing storage or CAN unavailable");return;}
+  unsigned p=can_native_profile(),j=can_native_sjw_override();esp_err_t e=settings_save_timing(p,j);
+  if(e==ESP_OK){saved_profile=p;saved_sjw=j;}printf("Timing save: %s\n",esp_err_to_name(e));config_report();
+ }
+ else if(!strcmp(s,"can timing factory")){
+  esp_err_t e=can_native_retime(active_rate,0,active_rate==500?2:0);can_ok=can_native_ready();printf("Factory timing (temporary): %s\n",esp_err_to_name(e));can_native_timing_report();
+ }
+ else if(!strncmp(s,"can timing ",11)||!strncmp(s,"can sjw ",8)){
+  unsigned p=can_native_profile(),j=can_native_sjw_override();
+  if(!strncmp(s,"can timing ",11)){const char *v=s+11;if(!strcmp(v,"default"))p=0;else if(!strcmp(v,"75"))p=75;else if(!strcmp(v,"85"))p=85;else if(!strcmp(v,"875"))p=875;else{puts("ERR timing default/75/85/875");return;}j=0;}
+  else{const char *v=s+8;if(strlen(v)!=1||*v<'0'||*v>'4'){puts("ERR SJW 0..4");return;}j=*v-'0';}
+  esp_err_t e=can_native_retime(active_rate,p,j);can_ok=can_native_ready();printf("Native timing change: %s; successful reinit clears native statistics and benchmark\n",esp_err_to_name(e));can_native_timing_report();
+ }
+ else if(!strcmp(s,"can status")){can_native_timing_report();can_native_report();}
  else if(!strcmp(s,"can log on")){can_native_set_log(true);puts("OK CAN log on");}
  else if(!strcmp(s,"can log off")){can_native_set_log(false);puts("OK CAN log off");}
  else if(!strcmp(s,"diag on")){diag=true;puts("OK diagnostics on");}
@@ -103,6 +163,35 @@ static void command(const char *s){
  else if(!strcmp(s,"trip reset b"))reset_trip(1);
  else puts("ERR unknown command; type help");
 }
+static void enqueue_can(const char *s){
+ can_command_t cmd={0};snprintf(cmd.text,sizeof(cmd.text),"%s",s);
+ if(xQueueSend(can_commands,&cmd,0)!=pdTRUE)puts("ERR CAN command queue full");
+}
+static void command(const char *s){
+ if(!strncmp(s,"can bench dump ",15)&&(s[15]=='2'||s[15]=='3')){enqueue_can(s);return;}
+ if(!strcmp(s,"can bench on")||!strcmp(s,"can bench off")){bool on=!strcmp(s,"can bench on");can_native_bench(on);enqueue_can(on?"can2 bench on":"can2 bench off");return;}
+ if(!strcmp(s,"can stats clear")){can_native_clear_stats();enqueue_can("can2 stats clear");return;}
+ if(!strcmp(s,"mcp report")){enqueue_can(s);return;}
+ if(!strcmp(s,"can all")){can_native_timing_report();can_native_report();enqueue_can("mcp report");return;}
+ if((!strncmp(s,"can2 ",5)||!strncmp(s,"can3 ",5))&&strncmp(s+5,"bitrate",7)){enqueue_can(s);return;}
+ if(!strncmp(s,"can poll",8)){enqueue_can(s);return;}
+ command_impl(s);
+}
+static void can_worker(void *arg){
+ (void)arg;
+ esp_err_t e=can_mcp_init();ESP_LOGI(TAG,"MCP2515 init: %s",esp_err_to_name(e));
+ int64_t tick=esp_timer_get_time();
+ for(;;){
+  can_command_t cmd;
+  if(xQueueReceive(can_commands,&cmd,0)==pdTRUE)command_impl(cmd.text);
+  if(poll_resume_us && esp_timer_get_time()>=poll_resume_us)poll_resume_us=0;
+  if(!poll_resume_us)can_mcp_poll();
+  int64_t now=esp_timer_get_time();
+  if(now-tick>=1000000){can_mcp_tick();tick=now;}
+  TickType_t delay=(poll_ms+portTICK_PERIOD_MS-1)/portTICK_PERIOD_MS;
+  vTaskDelay(delay?delay:1);
+ }
+}
 void app_main(void){
  esp_err_t cs1_result=can_mcp_deselect_second();ESP_LOGI(TAG,"CS1 deselect: %s",esp_err_to_name(cs1_result));
  i2c_master_bus_handle_t bus;
@@ -119,15 +208,21 @@ void app_main(void){
  ESP_ERROR_CHECK(uart_param_config(UART_NUM_1,&uart));ESP_ERROR_CHECK(uart_set_pin(UART_NUM_1,17,18,UART_PIN_NO_CHANGE,UART_PIN_NO_CHANGE));ESP_ERROR_CHECK(uart_driver_install(UART_NUM_1,4096,0,0,NULL,0));
  e=settings_load(bus,&saved_rate);settings_ok=e==ESP_OK;active_rate=saved_rate;
  ESP_LOGI(TAG,"FRAM configuration: %s; CAN rate=%u",esp_err_to_name(e),active_rate);
- e=can_native_init(active_rate);can_ok=e==ESP_OK;ESP_LOGI(TAG,"Native CAN init: %s",esp_err_to_name(e));
+ e=settings_load_timing(&saved_profile,&saved_sjw);timing_settings_ok=e==ESP_OK;
+ ESP_LOGI(TAG,"Native timing storage: %s",esp_err_to_name(e));
+ e=can_native_retime(active_rate,saved_profile,saved_sjw);
+ if(e!=ESP_OK){ESP_LOGW(TAG,"Saved timing incompatible; using default");e=can_native_retime(active_rate,0,0);}
+ can_ok=e==ESP_OK;ESP_LOGI(TAG,"Native CAN init: %s",esp_err_to_name(e));
  e=settings_load_mcp(bus,mcp_saved);mcp_settings_ok=e==ESP_OK;
  mcp_active[0]=mcp_saved[0];mcp_active[1]=mcp_saved[1];
  ESP_LOGI(TAG,"FRAM MCP configuration: %s; CAN2=%u CAN3=%u",esp_err_to_name(e),mcp_active[0],mcp_active[1]);
  e=can_mcp_set_rates(mcp_active[0],mcp_active[1]);
- if(e==ESP_OK){
-  e=can_mcp_init();
- }
- ESP_LOGI(TAG,"MCP2515 init: %s",esp_err_to_name(e));
+ ESP_ERROR_CHECK(e);
+ ESP_ERROR_CHECK(can_mcp_queues_init());
+ can_commands=xQueueCreate(8,sizeof(can_command_t));
+ configASSERT(can_commands);
+ BaseType_t worker=xTaskCreatePinnedToCore(can_worker,"can_rx",6144,NULL,10,NULL,1);
+ ESP_ERROR_CHECK(worker==pdPASS?ESP_OK:ESP_ERR_NO_MEM);
  ESP_LOGW(TAG,"BENCH SIMULATION ONLY: all CAN interfaces listen-only; mileage simulated");
  const fuel_config_t cfg={60,43.5,6.2};
  const vehicle_t v={.rpm=2200,.pw_ms=3.5,.dead_ms=1,.rail_gauge_psi=43.5,.map_abs_psi=14.7,.baro_abs_psi=14.7,.mph=65,.valid=true};
@@ -138,7 +233,8 @@ void app_main(void){
  while(1){
   serial_cmd_poll(command);
   can_native_poll();
-  can_mcp_poll();
+  can_mcp_frame_t frame;
+  for(unsigned i=0;i<2;i++)for(unsigned j=0;j<256&&can_mcp_receive(i,&frame);j++){} /* Bench consumer; decoding later. */
   uint8_t buf[256];int n;int64_t now=esp_timer_get_time();
   while((n=uart_read_bytes(UART_NUM_1,buf,sizeof(buf),0))>0)gps_feed(&gps,buf,n,esp_timer_get_time());
   if(adc_ok&&now-last_adc>=25000){last_adc=now;e=adc_read(channel,&volts[channel]);if(e!=ESP_OK){volts[channel]=NAN;adc_errors++;}channel=(channel+1)%4;}
@@ -154,11 +250,11 @@ void app_main(void){
    if(trip_ok){totals_t a=trips_value(&trips,0,&totals),b=trips_value(&trips,1,&totals);ESP_LOGI(TAG,"SIM trips A=%.4f B=%.4f miles",a.distance_mm/1609344.0,b.distance_mm/1609344.0);}
    ESP_LOGI(TAG,"FRAM write errors=%u",fram_errors);
    can_native_report();
-   can_mcp_report_all();
+   enqueue_can("mcp report");
    config_report();
    status_requested=false;
    }
   }
-  vTaskDelay(pdMS_TO_TICKS(10)>0?pdMS_TO_TICKS(10):1);
+  vTaskDelay(1);
  }
 }

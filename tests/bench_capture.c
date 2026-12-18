@@ -1,0 +1,142 @@
+// Host: cc tests/bench_capture.c -o bench_capture && ./bench_capture
+#include "../main/can_bench.h"
+#define CHECK(x) do { if(!(x))return __LINE__; } while(0)
+static bench_t bench;
+static uint8_t data[8]={0,0,0,0,0xa5,0x5a,0xc3,0x3c};
+static uint8_t header[5]={0x64,0x20,0,0,8};
+
+static void feed(unsigned seq){
+ for(unsigned i=0;i<4;i++)data[i]=seq>>(8*i);
+ bench_rx_t trace={.status=0xc8,.pending=2,.int_before_status=false,.int_before_rx=true};
+ bench_feed(&bench,0x321,false,false,8,data,100+seq,1,header,&trace);
+}
+
+int main(void){
+ uint32_t first[BENCH_SAMPLES];
+ CHECK(bench_expected("65536")==65536 && bench_expected("1")==1);
+ CHECK(!bench_expected("65537") && !bench_expected("3x") && !bench_expected("-1"));
+ CHECK(!bench_expected("0") && !bench_expected("") && !bench_expected("4294967297"));
+ feed(0);
+ CHECK(!bench.unique && !bench.saved);
+ bench_reset(&bench,true);
+ feed(0);feed(2);feed(2);
+ CHECK(bench.unique==2 && bench.duplicates==1 && bench.saved==1);
+ CHECK(bench_missing(&bench,4,first)==2 && first[0]==1 && first[1]==3);
+ feed(1);
+ CHECK(bench.reordered==1 && bench_missing(&bench,4,first)==1 && first[0]==3);
+ CHECK(bench.samples[0].us==102 && bench.samples[0].next==3);
+ CHECK(bench.samples[0].data[0]==2 && bench.samples[0].buffer==1);
+ CHECK(bench.samples[0].header[1]==0x20);
+ feed(65536);
+ CHECK(bench.out_of_range==1 && bench.saved==3);
+ bench_rx_t trace={.status=0x40,.pending=1,.int_before_status=true,.int_before_rx=false};
+ bench_feed(&bench,0x321,false,false,15,data,201,0,header,&trace);
+ trace.status=0;
+ CHECK(bench.samples[3].rx.status==0x40 && bench.samples[3].rx.pending==1);
+ CHECK(bench.samples[3].rx.int_before_status && !bench.samples[3].rx.int_before_rx);
+ CHECK(bench.samples[0].rx.status==0xc8 && bench.samples[0].rx.pending==2);
+ CHECK(!bench.samples[0].rx.int_before_status && bench.samples[0].rx.int_before_rx);
+ CHECK(bench.bad==0 && bench.saved==4 && bench.samples[3].len==8);
+ bench_feed(&bench,0x321,false,true,8,NULL,202,-1,NULL,NULL);
+ CHECK(bench.bad==1 && bench.samples[4].len==0);
+ data[7]=0;
+ feed(3);
+ CHECK(bench.bad==2 && bench.unique==3 && bench.samples[5].data[7]==0);
+ data[7]=0x3c;
+ for(unsigned i=0;i<20;i++)feed(2);
+ CHECK(bench.saved==16 && bench.omitted==10 && bench.duplicates==21);
+ CHECK(bench_missing(&bench,65536,first)==65533 && first[15]==18);
+ bench_reset(&bench,true);
+ trace.int_after_rx=true;
+ bench_feed(&bench,0,false,false,0,NULL,99,0,header,&trace);
+ CHECK(bench.samples[0].rx.int_after_rx && !bench.samples[0].have_status && !bench.samples[0].have_frame);
+ feed(0); // Paired read before the next status transaction.
+ CHECK(bench.samples[0].frame_before_status && bench.samples[0].follow_seq==0);
+ CHECK(bench.samples[0].follow_us==100 && bench.samples[0].follow_buffer==1);
+ bench_next_status(&bench,0);
+ CHECK(bench.samples[0].have_status && bench.samples[0].follow_status==0);
+ feed(65536);
+ bench_next_status(&bench,0xff);
+ bench_feed(&bench,0,false,false,0,NULL,101,0,header,&trace);
+ bench_next_status(&bench,0x50);
+ feed(0);
+ CHECK(bench.samples[1].follow_status==0xff && bench.samples[2].follow_status==0x50);
+ CHECK(bench.samples[1].follow_duplicate && bench.samples[2].follow_duplicate);
+ CHECK(!bench.samples[2].frame_before_status && !bench.samples[3].have_frame);
+ data[0]=1;
+ bench_feed(&bench,0x18ff0321,true,false,8,data,111,0,header,&trace);
+ CHECK(bench.samples[3].follow_seq==1 && bench.samples[3].follow_ext);
+ CHECK(bench.samples[3].follow_id==0x18ff0321 && bench.samples[3].follow_data[0]==1);
+ CHECK(bench.samples[0].follow_data[0]==0 && !bench.samples[0].follow_duplicate);
+ bench_reset(&bench,true);
+ CHECK(!bench.status_cursor && !bench.frame_cursor);
+ feed(10);
+ bench_reject(&bench,111,0,1,&trace,0,true);
+ bench_reject(&bench,112,0,1,&trace,0,false);
+ CHECK(!bench.saved && !bench.bad && bench.rejects_saved==2);
+ bench_feed(&bench,0,false,false,0,NULL,112,0,header,&trace);
+ CHECK(!bench.rejects[0].have_next);
+ feed(13);
+ CHECK(bench.rejects[0].prev_seq==10 && bench.rejects[0].prev_us==110);
+ CHECK(bench.rejects[0].next_seq==13 && bench.rejects[1].next_us==113);
+ CHECK(bench.rejects[0].expected==11 && bench_unseen(&bench,11));
+ feed(11);
+ CHECK(!bench_unseen(&bench,11) && bench_unseen(&bench,12));
+ CHECK(bench.rejects[0].next_seq==13);
+ for(unsigned i=0;i<16;i++)bench_reject(&bench,114,0,1,&trace,0,true);
+ CHECK(bench.rejects[2].prev_seq==11 && bench.rejects[2].expected==14);
+ CHECK(bench.rejects_saved==16 && bench.rejects_omitted==2);
+ CHECK(!bench.rejects[15].have_next && !bench_unseen(&bench,65536));
+ bench_reset(&bench,true);
+ CHECK(!bench.rejects_saved && !bench.rejects_omitted && !bench.reject_cursor);
+ bench_read_done(&bench,50,0);
+ CHECK(!bench.gaps && !bench.read_gap_us);
+ bench_read_done(&bench,4050,1);
+ bench_read_done(&bench,4681,1);
+ CHECK(bench.gaps==2 && bench.long_gaps==1 && bench.gap_sum_us==4631);
+ CHECK(bench.max_gap_us==4000 && bench.max_gap_end_us==4050);
+ CHECK(bench.max_from==0 && bench.max_to==1 && bench.read_gap_us==631);
+ bench_visit(&bench,10);
+ feed(0);
+ bench_visit(&bench,4009);
+ feed(1);
+ CHECK(!bench.long_visits && !bench.jumps);
+ bench_visit(&bench,8009);
+ feed(2);feed(4);
+ CHECK(bench.long_visits==1 && bench.jumps==1);
+ CHECK(bench.longest[0].interval_us==4000 && bench.longest[0].seq==2);
+ CHECK(bench.jump[0].visit_us==8009 && bench.jump[0].prev==2);
+ CHECK(bench.jump[0].read_gap_us==631 && bench.longest[0].read_gap_us==631);
+ CHECK(bench.jump[0].seq==4 && bench.jump[0].expected==3);
+ CHECK(bench_unseen(&bench,3));
+ feed(3);
+ CHECK(!bench_unseen(&bench,3) && bench.jumps==1);
+ bench_visit(&bench,16009); // No valid frame on this visit.
+ bench_visit(&bench,17009);
+ feed(6);
+ CHECK(bench.long_visits==1 && bench.jumps==2);
+ CHECK(bench.jump[1].interval_us==1000 && bench.jump[1].expected==5);
+ CHECK(bench.jump[1].prev==3 && bench_unseen(&bench,5));
+ int64_t now=17009;
+ for(unsigned i=0;i<20;i++){
+  now+=5000+i;
+  bench_visit(&bench,now);
+  feed(8+2*i);
+ }
+ CHECK(bench.long_visits==21 && bench.jumps==22);
+ CHECK(bench.jump[0].expected==3 && bench.jump[15].seq==34);
+ for(unsigned i=0;i<BENCH_SAMPLES;i++)CHECK(bench.longest[i].interval_us>=5004);
+ bench_reset(&bench,true);
+ CHECK(!bench.long_visits && !bench.jumps && !bench.visit_us);
+ CHECK(!bench.read_us && !bench.gaps && !bench.max_gap_us);
+ bench_visit(&bench,800000);
+ feed(1);
+ CHECK(bench.jumps==1 && !bench.jump[0].have_prev && !bench.jump[0].interval_us);
+ bench_reset(&bench,true);
+ for(unsigned i=0;i<65536;i++)feed(i);
+ CHECK(bench.unique==65536 && !bench.saved && !bench.omitted);
+ CHECK(!bench_missing(&bench,65536,first));
+ bench_reset(&bench,false);
+ CHECK(!bench.enabled && !bench.unique && !bench.saved && !bench.seen[0]);
+ return 0;
+}

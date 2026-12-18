@@ -3,10 +3,9 @@
 These instructions apply throughout this repository. Read [STATUS.md](STATUS.md)
 for the current development stage, open issues and verification limits.
 
-The technical baseline below describes Stage 6B (`ac3dbdc`). At publication,
-`main` runs source version 0.7.1 with different CAN scheduling, SPI speed,
-timing support and tick defaults. Check the target revision before applying
-version-specific guidance. The workflow and data protection rules apply to both.
+The main firmware baseline is 0.7.3-stage6b (`a267f79`) with adaptive MCP
+scheduling. Check the target revision and STATUS.md for version-specific
+guidance. The workflow and data protection rules apply to all branches.
 
 ## 1. Project overview
 
