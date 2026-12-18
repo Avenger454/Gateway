@@ -1,8 +1,8 @@
 # Firebird Gateway status
 
-**2026-12-18 · Main firmware `0.7.3-stage6b`**
+**2026-12-18 · Main firmware `0.7.3-stage6b` · Development firmware `0.8.0`**
 
-The [main firmware](CMakeLists.txt) integrates the tested adaptive scheduling
+The main firmware integrates the tested adaptive scheduling
 baseline from `a267f79` and retains the project instructions from `f3153f2`.
 It uses a dedicated MCP worker, receive queues, persistent native timing
 and a 1 kHz tick. The merge adds no firmware changes to the tested build.
@@ -10,6 +10,23 @@ and a 1 kHz tick. The merge adds no firmware changes to the tested build.
 **Bench simulation only.** The firmware listens on three CAN interfaces and
 reports sensor data. Fixed example inputs still drive all accumulated totals.
 No production odometer or vehicle integration has been verified.
+
+## 2026-12-18 · Gateway 0.8.0 development
+
+Local branch `feature/v0.8` starts at main merge `14623de`. Only the version and
+documentation changed. Adaptive CAN scheduling remains unchanged.
+
+ESP-IDF 5.5.6 built the 329,392-byte ESP32-S3 application. Esptool
+confirmed version `0.8.0`, a valid checksum and a valid image hash.
+File SHA-256 is `BD281B93A56DC992C1A3AA91FE5959F6028D750AA2143044A3FCE26AE679EAA1`.
+
+Flashed only the Gateway application on COM12 at `0x10000` and verified
+the flash hash. The console changed from `0.7.3-stage6b` to `0.8.0` after
+reboot. All three interfaces reported 500 kbps. CAN2 and CAN3 were ready
+with adaptive scheduling. The idle check saw zero frames and no reported
+CAN or SPI errors. No traffic test was run. CPU headroom under vehicle traffic and
+live decoding remain unverified. Next, verify MegaSquirt and TurboLamik
+message definitions before implementing decoders.
 
 ## 2026-12-18 · Application development baseline
 

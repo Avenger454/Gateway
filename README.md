@@ -3,7 +3,7 @@ Bench-only ESP-IDF 5.5.x starter for ESP32-S3-N8R2. Not vehicle-ready. No CAN tr
 
 ## Development baseline
 
-Firmware `0.7.3-stage6b` starts CAN2 and CAN3 with adaptive scheduling,
+Firmware `0.8.0` starts CAN2 and CAN3 with adaptive scheduling,
 RX STATUS polling, a 1 ms worker delay and 250 kHz hardware SPI.
 All three CAN interfaces remain listen-only. Each defaults to 500 kbps
 unless a valid saved bitrate overrides it. Check `config`, `can poll status`
