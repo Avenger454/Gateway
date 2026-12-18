@@ -56,7 +56,7 @@ void can_native_poll(void){
  twai_message_t m;
  for(unsigned i=0;i<128&&twai_receive(&m,0)==ESP_OK;i++){
   frames++;if(m.extd)extended++;if(m.rtr)rtr++;
-  bench_feed(&bench,m.identifier,m.extd,m.rtr,m.data_length_code,m.data);
+  if(bench.enabled)bench_feed(&bench,m.identifier,m.extd,m.rtr,m.data_length_code,m.data,esp_timer_get_time(),-1,NULL,NULL);
   if(log_frames&&shown<5){
    char data[25]={0};unsigned len=m.data_length_code>8?8:m.data_length_code;
    if(!m.rtr)for(unsigned j=0;j<len;j++)snprintf(data+3*j,sizeof(data)-3*j,"%02X ",m.data[j]);
@@ -72,6 +72,7 @@ void can_native_report(void){
 }
 
 void can_native_bench(bool enabled){bench_reset(&bench,enabled);}
+void can_native_dump(unsigned expected){bench_dump(&bench,1,expected);}
 void can_native_clear_stats(void){twai_status_info_t s;if(ready&&twai_get_status_info(&s)==ESP_OK){base_missed=s.rx_missed_count;base_overrun=s.rx_overrun_count;base_errors=s.bus_error_count;}frames=extended=rtr=last_frames=0;fps=peak_fps=0;last_tick=esp_timer_get_time();shown=0;}
 
 void can_native_timing_report(void){

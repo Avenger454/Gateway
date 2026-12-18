@@ -5,6 +5,7 @@
 #include "trips.h"
 #include "can_config.h"
 #include "can_native.h"
+#include "can_bench.h"
 #include "can_mcp.h"
 #include "esp_log.h"
 #include "esp_timer.h"
@@ -21,6 +22,8 @@
 #define TAG "gateway"
 static bool diag=false,status_requested;
 static unsigned poll_ms=1;
+// Owned by can_rx. Resume automatically if the bench console disconnects.
+static int64_t poll_resume_us;
 static QueueHandle_t can_commands;
 typedef struct {char text[96];} can_command_t;
 static totals_t totals;
@@ -48,6 +51,13 @@ static void reset_trip(unsigned i){
  else printf("ERR trip reset: %s\n",esp_err_to_name(e));
 }
 static void command_impl(const char *s){
+ if(!strncmp(s,"can bench dump ",15)){
+  unsigned expected=(s[15]>='1'&&s[15]<='3'&&s[16]==' ')?bench_expected(s+17):0;
+  if(!expected)puts("ERR can bench dump <1..3> <1..65536>");
+  else if(s[15]=='1')can_native_dump(expected);
+  else can_mcp_dump(s[15]-'0',expected);
+  return;
+ }
  unsigned mcp_index=!strncmp(s,"can3 ",5)?1:0;
  if((!strncmp(s,"can2 ",5)||!strncmp(s,"can3 ",5))&&strncmp(s+5,"bitrate",7))can_mcp_channel(mcp_index);
  if(!strcmp(s,"can2 bitrate")||!strcmp(s,"can3 bitrate")){config_report();return;}
@@ -63,7 +73,7 @@ static void command_impl(const char *s){
  }
  char can_alias[96];
  if(!strncmp(s,"can3 ",5)){snprintf(can_alias,sizeof(can_alias),"can2 %s",s+5);s=can_alias;}
- if(!strcmp(s,"help"))puts("help | version | status | can status | can timing | can timing default/75/85/875 | can timing save | can timing factory | can sjw 0/1/2/3/4 | can all | can poll 1/2/5/10/status | can log on/off | can2/can3 status (same commands) | can2 regs | can2 log on/off | can2 test | can2 reset | can2 raw | can2 pins | can2 gpio test | can2 spi hw/sw | can2 spi 100/250/500/1000 | can2 repeat | can2 patterns | can2 patterns reverse | can2 gap 0/10/25/50/100/1000/10000 | can bench on/off | can stats clear | can2 bench on/off | can2 stats clear | can2 buffer rx0/alternate | diag on/off | config | can/can2/can3 bitrate 125/250/500/1000 | trip status | trip reset a/b | trip recover confirm");
+ if(!strcmp(s,"help"))puts("help | version | status | can status | can timing | can timing default/75/85/875 | can timing save | can timing factory | can sjw 0/1/2/3/4 | can all | can poll 1/2/5/10/pause/status | can poll source rxstatus/canintf | can poll schedule fixed/adaptive | can log on/off | can2/can3 status (same commands) | can2 regs | can2 log on/off | can2 test | can2 reset | can2 raw | can2 pins | can2 gpio test | can2 spi hw/sw | can2 spi 100/250/500/1000 | can2 repeat | can2 patterns | can2 patterns reverse | can2 gap 0/10/25/50/100/1000/10000 | can bench on/off | can bench dump <channel> <expected> | can stats clear | can2 bench on/off | can2 stats clear | can2 buffer rx0/alternate | diag on/off | config | can/can2/can3 bitrate 125/250/500/1000 | trip status | trip reset a/b | trip recover confirm");
  else if(!strcmp(s,"version"))printf("Firmware %s\n",esp_app_get_description()->version);
  else if(!strcmp(s,"status"))status_requested=true;
  else if(!strcmp(s,"can2 spi 100"))can_mcp_speed(100);
@@ -95,11 +105,21 @@ static void command_impl(const char *s){
  else if(!strcmp(s,"can2 regs"))can_mcp_regs();
  else if(!strcmp(s,"can2 log on")){can_mcp_set_log(true);printf("OK CAN%u log on\n",mcp_index+2);}
  else if(!strcmp(s,"can2 log off")){can_mcp_set_log(false);printf("OK CAN%u log off\n",mcp_index+2);}
- else if(!strcmp(s,"can poll status"))printf("Poll requested=%u ms tick=%u ms\n",poll_ms,(unsigned)portTICK_PERIOD_MS);
+ else if(!strcmp(s,"can poll pause")){
+  poll_resume_us=esp_timer_get_time()+120000000LL;
+  puts("MCP polling paused for 120 s");
+ }
+ else if(!strcmp(s,"can poll source canintf"))can_mcp_set_poll_source(true);
+ else if(!strcmp(s,"can poll source rxstatus"))can_mcp_set_poll_source(false);
+ else if(!strncmp(s,"can poll source",15))puts("ERR can poll source rxstatus/canintf");
+ else if(!strcmp(s,"can poll schedule adaptive"))can_mcp_set_schedule(true);
+ else if(!strcmp(s,"can poll schedule fixed"))can_mcp_set_schedule(false);
+ else if(!strncmp(s,"can poll schedule",17))puts("ERR can poll schedule fixed/adaptive");
+ else if(!strcmp(s,"can poll status"))printf("Poll requested=%u ms tick=%u ms paused=%d poll_source=%s schedule=%s\n",poll_ms,(unsigned)portTICK_PERIOD_MS,poll_resume_us!=0,can_mcp_poll_source(),can_mcp_schedule());
  else if(!strncmp(s,"can poll ",9)){
   const char *p=s+9;unsigned n=!strcmp(p,"1")?1:!strcmp(p,"2")?2:!strcmp(p,"5")?5:!strcmp(p,"10")?10:0;
   if(!n)puts("ERR poll interval: 1/2/5/10 ms");
-  else{poll_ms=n;printf("Poll requested=%u ms tick=%u ms\n",poll_ms,(unsigned)portTICK_PERIOD_MS);}
+  else{poll_resume_us=0;poll_ms=n;printf("Poll requested=%u ms tick=%u ms\n",poll_ms,(unsigned)portTICK_PERIOD_MS);}
  }
  else if(!strcmp(s,"mcp report"))can_mcp_report_all();
  else if(!strcmp(s,"can timing"))can_native_timing_report();
@@ -148,6 +168,7 @@ static void enqueue_can(const char *s){
  if(xQueueSend(can_commands,&cmd,0)!=pdTRUE)puts("ERR CAN command queue full");
 }
 static void command(const char *s){
+ if(!strncmp(s,"can bench dump ",15)&&(s[15]=='2'||s[15]=='3')){enqueue_can(s);return;}
  if(!strcmp(s,"can bench on")||!strcmp(s,"can bench off")){bool on=!strcmp(s,"can bench on");can_native_bench(on);enqueue_can(on?"can2 bench on":"can2 bench off");return;}
  if(!strcmp(s,"can stats clear")){can_native_clear_stats();enqueue_can("can2 stats clear");return;}
  if(!strcmp(s,"mcp report")){enqueue_can(s);return;}
@@ -163,7 +184,8 @@ static void can_worker(void *arg){
  for(;;){
   can_command_t cmd;
   if(xQueueReceive(can_commands,&cmd,0)==pdTRUE)command_impl(cmd.text);
-  can_mcp_poll();
+  if(poll_resume_us && esp_timer_get_time()>=poll_resume_us)poll_resume_us=0;
+  if(!poll_resume_us)can_mcp_poll();
   int64_t now=esp_timer_get_time();
   if(now-tick>=1000000){can_mcp_tick();tick=now;}
   TickType_t delay=(poll_ms+portTICK_PERIOD_MS-1)/portTICK_PERIOD_MS;

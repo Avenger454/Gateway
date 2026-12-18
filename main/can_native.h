@@ -8,6 +8,7 @@ void can_native_set_log(bool enabled);
 void can_native_tick(void);
 
 void can_native_bench(bool enabled);
+void can_native_dump(unsigned expected);
 void can_native_clear_stats(void);
 
 void can_native_timing_report(void);
