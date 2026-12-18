@@ -1,5 +1,51 @@
 # Firebird Gateway status
 
+## 2026-12-18 · Initial 0.8 tune CAN implementation
+
+Branch `feature/v0.8`, starting revision `60d5fa4`. Peer repositories are
+`Avenger454/Gateway` and `Avenger454/CAN-Simulator`, both `feature/v0.8`.
+Contract: `tunes-20261218-a`; see [CAN contract](docs/INITIAL_CAN_CONTRACT.md)
+for tune hashes, provenance, frame table, console examples and handoff sequence.
+
+Added main/telemetry.c and telemetry.h, native and queued MCP receive hooks, and vehicle status. Per-bus decoding is main-task owned; 500 ms freshness and malformed-frame accounting are independent per group. Existing simulated accounting remains the only source for stored totals.
+
+MS3 advanced realtime base is **1536**, not default 1520 or dash 1512.
+Groups 0/2/3 are supported. ID1600 remains **raw and uncalibrated**: matching
+MS3 CANADC11/12/13 receive fields does not prove TCU units or encoding.
+TCU v2 is disabled in the reviewed tune; no v2 frames or torque-control actions
+were added. AFR in MS3 group3 is deprecated and diagnostic only. Authoritative
+AFR, speed, semantic gear/temp/torque, dynamic shift scenarios, display transport
+and control integration are follow-up work. No tune files were modified.
+
+Validation performed in Linux host environment:
+
+- Gateway C11 tests passed with -Wall -Wextra -Werror -pedantic: literal vendor
+  frames, byte order, signed temperatures, scaling, malformed DLC, timestamp
+  ordering, unrelated IDs, extended/RTR rejection, three-bus isolation and expiry.
+- Simulator fixture tests passed: 200-frame allocation, exact expected bytes,
+  MS3-only profile and sequence wrap. Real command/scheduler source also passed
+  with a fake TWAI driver: stopped default, idle/pending guards, finite runs,
+  raw profile, original mixed benchmark, stop and invalid commands.
+- Shared contract headers are byte-identical. Cross-repo fixture/decoder tests
+  passed; git diff --check passed.
+- ESP-IDF is absent in this environment. **Firmware build NOT run.** Host
+  stubs do not validate SDK integration, electrical timing or on-wire delivery.
+- No flash, serial session, physical traffic, FRAM writes or hardware tests.
+
+Next in VS Code: save local edits, fetch/pull feature/v0.8 in BOTH repositories,
+review the contract and run idf.py build under ESP-IDF 5.5.6/esp32s3 before
+flashing. Then use the authorized isolated bench to compare per-ID counts and
+freshness on all three Gateway buses. Disable the sequence benchmark validator
+for vehicle payloads. Retain benchmark regression as a separate profile.
+
+Coordination scope: both sender/receiver implementations in this change share
+the exact contract. SPEEDO main protocol-loader tree and DashControl_S3 README
+were reviewed for downstream scope; no display/control message is introduced.
+SPEEDO main MegaSquirt JSON uses base 1520 and labels legacy AFR as lambda;
+it is not compatible with this tune without a separate reviewed change.
+DashControl_S3 main has no CAN protocol paths. Full downstream rollout is deferred.
+All earlier hardware measurements below apply to their recorded revisions only.
+
 **2026-12-18 · Main firmware `0.7.3-stage6b` · Development firmware `0.8.0`**
 
 The main firmware integrates the tested adaptive scheduling

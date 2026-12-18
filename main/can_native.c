@@ -1,4 +1,5 @@
 #include "can_native.h"
+#include "telemetry.h"
 #include "can_bench.h"
 #include "can_config.h"
 #include "driver/twai.h"
@@ -55,6 +56,7 @@ void can_native_poll(void){
  if(!ready)return;
  twai_message_t m;
  for(unsigned i=0;i<128&&twai_receive(&m,0)==ESP_OK;i++){
+  telemetry_feed(1,m.identifier,m.extd,m.rtr,m.data_length_code,m.data,esp_timer_get_time());
   frames++;if(m.extd)extended++;if(m.rtr)rtr++;
   if(bench.enabled)bench_feed(&bench,m.identifier,m.extd,m.rtr,m.data_length_code,m.data,esp_timer_get_time(),-1,NULL,NULL);
   if(log_frames&&shown<5){

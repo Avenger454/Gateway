@@ -199,3 +199,16 @@ work and local configuration. Do not reset or discard unrelated changes.
 List changed files, behavior changes, checks run and results. Separate source
 review, compilation, simulation and physical tests. State any assumptions,
 untested hardware, remaining limitations and recommended follow-up.
+
+## Initial 0.8 CAN work and VS Code handoff
+
+Read `docs/INITIAL_CAN_CONTRACT.md` before changing decoder or simulator data.
+Both repositories use `feature/v0.8` and contract `tunes-20261218-a`.
+Keep `main/tune_can.h` byte-identical between them. Run the host tests in both
+repositories for contract changes. Preserve original benchmark mode, isolation,
+listen-only Gateway behavior and simulation-only storage. ID1600 is raw and
+uncalibrated; never label its fields as engineering units or use it for control.
+Group3 AFR is deprecated; do not treat it as authoritative wideband feedback.
+Display/control integration and TCU semantic decoding remain pending. Update
+STATUS.md with changes, tests, exact remaining build/bench work, and peer branch
+before each handoff. Avoid overwriting concurrent VS Code edits or force pushes.
