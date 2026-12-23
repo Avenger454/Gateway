@@ -3,7 +3,7 @@ Bench-only ESP-IDF 5.5.x starter for ESP32-S3-N8R2. Not vehicle-ready. No CAN tr
 
 ## Development baseline
 
-Firmware `0.8.0` starts CAN2 and CAN3 with adaptive scheduling,
+Firmware `0.8.1` (development branch; main remains 0.8.0) starts CAN2 and CAN3 with adaptive scheduling,
 RX STATUS polling, a 1 ms worker delay and 250 kHz hardware SPI.
 All three CAN interfaces remain listen-only. Each defaults to 500 kbps
 unless a valid saved bitrate overrides it. Check `config`, `can poll status`
@@ -216,3 +216,13 @@ See [initial CAN contract and bench commands](docs/INITIAL_CAN_CONTRACT.md).
 Use `feature/v0.8` in Gateway and CAN-Simulator together. Host tests:
 `python tests/run_host_tests.py`. ESP-IDF build and hardware checks remain
 required; host tests do not establish on-wire reception.
+
+## V0.8.1 expanded observation / drive fixture
+
+See the [matching contract and isolated bench procedure](docs/TELEMETRY_081_CONTRACT.md).
+No actual tune modification, TCU semantic decoding, gauge protocol or
+real accounting was added. The optional groups are OFF in the currently
+reviewed MS3 tune. Host tests are not ESP-IDF or physical validation.
+
+`vehicle status` reports separate optional group freshness and scaled observations.
+`vehicle stats clear` clears telemetry RAM only, not CAN counters or stored totals.

@@ -1,5 +1,32 @@
 # Firebird Gateway status
 
+## 2026-12-23 · V0.8.1 development branch
+
+Branch `feature/v0.8.1` from main `d76c12c4e560f3f14025f4c7d9bd04685e18ba08`; peer
+`Avenger454/CAN-Simulator` same branch. Main remains V0.8.0.
+Contract `tunes-20261223-b`: [telemetry contract](docs/TELEMETRY_081_CONTRACT.md).
+MS3 group 1/13/31/42/53/59 optional observations at documented vendor
+IDs, independent group freshness and RAM clear on Gateway; eight synthetic
+MS3-only scenarios and dropout slot accounting on Simulator. Current tune
+enables only 0/2/3; no real ECU settings changed. Raw ID1600 and legacy
+benchmark payloads unchanged. Shared header and contract remain identical.
+
+Validation: host C tests on both repositories passed, including independent
+literal optional frames, malformed/stale handling, all scenario encodings,
+fake driver scheduling/finite counts/idle guards, original profile regression,
+and cross-repository real decoder with simulator fixtures across three logical
+buses. ESP-IDF 5.5.6 unavailable in the host environment; firmware build,
+flash, on-wire timing/delivery, actual sensor calibration and physical
+validation remain pending. No hardware activity, saved timing, GPIO, FRAM
+layout, tune files, or downstream wire protocol changed.
+
+Next: checkout matching branches and build/flash locally; follow the
+contract's cruise/dropout bench checks and replay original benchmark.
+Confirm optional group definitions using current firmware capture before
+enabling in a copied ECU tune. Follow-up gauge integration requires an agreed
+downstream contract; TCU interpretation/control and real accounting deferred.
+
+
 ## 2026-12-23 · V0.8.0 merged to main
 
 The owner reported validation and confirmed V0.8.0 running on both the Gateway and CAN-Simulator, then authorized merging. [PR #6](https://github.com/Avenger454/Gateway/pull/6) merged the existing feature/v0.8 firmware revision `13453f88c1d1f0db1291d99aa09e274aa602dee4` into main at `1c665224db999d34ff8dead89b04a6144d8917fc`. The peer's [PR #1](https://github.com/Avenger454/CAN-Simulator/pull/1) merged at `24647e841bbef061d6e0e98a1aa7b9a385eea910`. Both main branches now declare PROJECT_VER 0.8.0. The shared contract `tunes-20261218-a` and byte-identical `main/tune_can.h` were verified on both main branches after merging.

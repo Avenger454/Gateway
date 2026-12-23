@@ -215,3 +215,13 @@ Group3 AFR is deprecated; do not treat it as authoritative wideband feedback.
 Display/control integration and TCU semantic decoding remain pending. Update
 STATUS.md with changes, tests, exact remaining build/bench work, and peer branch
 before each handoff. Avoid overwriting concurrent VS Code edits or force pushes.
+
+## V0.8.1 branch handoff
+
+On `feature/v0.8.1`, read [telemetry contract](docs/TELEMETRY_081_CONTRACT.md)
+with the initial contract. Match peer branch and keep shared header and
+contract byte-identical. Latest tune enables groups 0/2/3 only; added
+optional frames are bench observations, not authorization to change the
+ECU tune or publish a display protocol. Do not derive real accounting or
+TCU control from these observations. Run peer tests, preserve main and
+record ESP-IDF/physical verification separately.

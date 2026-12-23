@@ -7,6 +7,8 @@
 #define TUNE_MS3_BASE 1536u
 #define TUNE_TCU_RAW_ID 1600u
 #define TUNE_FRESH_US 500000LL
+#define TUNE_MS3_ID(g) (TUNE_MS3_BASE+(g))
+#define TUNE_DRIVE_SLOTS 9u
 static inline uint16_t tune_u16(const uint8_t *p){return (uint16_t)((uint16_t)p[0]<<8|p[1]);}
 static inline int32_t tune_i16(const uint8_t *p){uint16_t x=tune_u16(p);return x&0x8000u?(int32_t)x-65536:x;}
 static inline void tune_put16(uint8_t *p,uint16_t x){p[0]=(uint8_t)(x>>8);p[1]=(uint8_t)x;}
