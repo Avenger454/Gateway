@@ -9,6 +9,10 @@
 #include <stdio.h>
 static const char *TAG="native_can";
 static bool ready,installed;
+static bool dashboard_mode,dashboard_active,tx_pending;
+static int64_t dashboard_deadline,tx_started,dash_due[DASH_KIND_COUNT];
+static uint8_t dash_seq[DASH_KIND_COUNT];
+static uint64_t dash_submitted,dash_ok,dash_failed,dash_rejected;
 static unsigned current_rate,profile,sjw_override;
 static twai_timing_config_t active_timing;
 static bench_t bench;
@@ -21,10 +25,11 @@ static double fps,peak_fps;
 static bool log_frames=true;
 void can_native_set_log(bool enabled){log_frames=enabled;}
 void can_native_tick(void){int64_t now=esp_timer_get_time();if(last_tick&&now>last_tick){fps=(frames-last_frames)*1000000.0/(now-last_tick);if(fps>peak_fps)peak_fps=fps;}last_tick=now;last_frames=frames;shown=0;}
-esp_err_t can_native_init(unsigned rate){
+static esp_err_t native_init_mode(unsigned rate,bool dash){
  if(!CAN_TWAI_ENABLED)return ESP_ERR_NOT_SUPPORTED;
- twai_general_config_t g=TWAI_GENERAL_CONFIG_DEFAULT(CAN_TWAI_TX,CAN_TWAI_RX,TWAI_MODE_LISTEN_ONLY);
+ twai_general_config_t g=TWAI_GENERAL_CONFIG_DEFAULT(CAN_TWAI_TX,CAN_TWAI_RX,dash?TWAI_MODE_NO_ACK:TWAI_MODE_LISTEN_ONLY);
  g.tx_queue_len=0;g.rx_queue_len=128;
+ if(dash)g.alerts_enabled=TWAI_ALERT_TX_SUCCESS|TWAI_ALERT_TX_FAILED|TWAI_ALERT_BUS_OFF;
  twai_timing_config_t t;
  switch(rate){
  case 125:t=(twai_timing_config_t)TWAI_TIMING_CONFIG_125KBITS();break;
@@ -47,11 +52,12 @@ esp_err_t can_native_init(unsigned rate){
  twai_filter_config_t f=TWAI_FILTER_CONFIG_ACCEPT_ALL();
  esp_err_t e=twai_driver_install(&g,&t,&f);
  if(e!=ESP_OK)return e;
- installed=true;
- e=twai_start();if(e!=ESP_OK){if(twai_driver_uninstall()==ESP_OK)installed=false;return e;}
+ installed=true;dashboard_mode=dash;
+ e=twai_start();if(e!=ESP_OK){if(twai_driver_uninstall()==ESP_OK){installed=false;dashboard_mode=false;}return e;}
  current_rate=rate;active_timing=t;base_missed=base_overrun=base_errors=0;
- last_tick=esp_timer_get_time();last_frames=frames;ready=true;ESP_LOGI(TAG,"TWAI listen-only %u kbps TX=%d RX=%d",rate,CAN_TWAI_TX,CAN_TWAI_RX);return ESP_OK;
+ last_tick=esp_timer_get_time();last_frames=frames;ready=true;ESP_LOGI(TAG,"TWAI %s %u kbps TX=%d RX=%d",dash?"BENCH no-ack":"listen-only",rate,CAN_TWAI_TX,CAN_TWAI_RX);return ESP_OK;
 }
+esp_err_t can_native_init(unsigned rate){return native_init_mode(rate,false);}
 void can_native_poll(void){
  if(!ready)return;
  twai_message_t m;
@@ -83,6 +89,7 @@ void can_native_timing_report(void){
  printf("CAN1 timing rate=%u kbps profile=%u BRP=%u TSEG1=%u TSEG2=%u SJW=%u sample=%.2f%% triple=%d\n",current_rate,profile,(unsigned)active_timing.brp,(unsigned)active_timing.tseg_1,(unsigned)active_timing.tseg_2,(unsigned)active_timing.sjw,100.0*(1+active_timing.tseg_1)/tq,active_timing.triple_sampling);
 }
 esp_err_t can_native_retime(unsigned rate,unsigned next_profile,unsigned next_sjw){
+ if(dashboard_mode)return ESP_ERR_INVALID_STATE;
  if(next_profile!=0&&next_profile!=75&&next_profile!=85&&next_profile!=875)return ESP_ERR_INVALID_ARG;
  if(next_sjw>4)return ESP_ERR_INVALID_ARG;
  unsigned old_profile=profile,old_sjw=sjw_override;
@@ -97,3 +104,79 @@ esp_err_t can_native_retime(unsigned rate,unsigned next_profile,unsigned next_sj
 bool can_native_ready(void){return ready;}
 unsigned can_native_profile(void){return profile;}
 unsigned can_native_sjw_override(void){return sjw_override;}
+
+
+/* All mode transitions and TX run exclusively in app_main. No CAN2/3 TX
+ * path, no forwarding arbitrary frames, no persisted mode setting. */
+static esp_err_t dashboard_remove(void){
+ if(!installed){ready=false;dashboard_mode=false;return ESP_OK;}
+ if(ready){
+  /* On BUS_OFF stop may fail; uninstall also supports a bus-off controller. */
+  esp_err_t e=twai_stop();
+  if(e==ESP_OK)ready=false;
+ }
+ esp_err_t e=twai_driver_uninstall();
+ if(e==ESP_OK){installed=false;ready=false;dashboard_mode=false;}
+ return e;
+}
+esp_err_t can_native_dashboard_start(void){
+ if(!ready||dashboard_mode||current_rate!=DASH_CAN_RATE||bench.enabled)return ESP_ERR_INVALID_STATE;
+ esp_err_t e=dashboard_remove();
+ if(e!=ESP_OK)return e;
+ e=native_init_mode(DASH_CAN_RATE,true);
+ if(e!=ESP_OK){
+  if(!installed){
+   esp_err_t restore=can_native_init(DASH_CAN_RATE);
+   printf("CAN1 listener restore: %s\n",esp_err_to_name(restore));
+  }
+  return e;
+ }
+ dashboard_active=true;tx_pending=false;
+ int64_t now=esp_timer_get_time();
+ dashboard_deadline=now+120000000LL;
+ for(unsigned i=0;i<DASH_KIND_COUNT;i++){dash_due[i]=now;dash_seq[i]=0;}
+ dash_submitted=dash_ok=dash_failed=dash_rejected=0;
+ return ESP_OK;
+}
+esp_err_t can_native_dashboard_stop(void){
+ dashboard_active=false;tx_pending=false;
+ if(!dashboard_mode)return ready?ESP_OK:ESP_ERR_INVALID_STATE;
+ esp_err_t e=dashboard_remove();
+ if(e!=ESP_OK)return e;
+ return can_native_init(DASH_CAN_RATE);
+}
+bool can_native_dashboard_active(void){return dashboard_active;}
+bool can_native_dashboard_mode(void){return dashboard_mode;}
+void can_native_dashboard_report(void){
+ printf("DASH CAN1 BENCH active=%d driver_noack=%d pending=%d submitted=%llu tx_ok=%llu failed=%llu rejected=%llu\n",
+ dashboard_active,dashboard_mode,tx_pending,(unsigned long long)dash_submitted,(unsigned long long)dash_ok,
+ (unsigned long long)dash_failed,(unsigned long long)dash_rejected);
+}
+static void dashboard_abort(const char *reason){
+ esp_err_t e=can_native_dashboard_stop();
+ printf("DASH BENCH stopped: %s; listener restore: %s%s\n",reason,esp_err_to_name(e),
+ e==ESP_OK?"":"; reboot before connecting");
+}
+void can_native_dashboard_service(const dash_values_t values[DASH_KIND_COUNT],int64_t now){
+ if(!dashboard_active)return;
+ uint32_t alerts=0;
+ if(twai_read_alerts(&alerts,0)==ESP_OK){
+  if(alerts&TWAI_ALERT_TX_SUCCESS){if(tx_pending)dash_ok++;tx_pending=false;}
+  if(alerts&TWAI_ALERT_TX_FAILED){dash_failed++;dashboard_abort("TX failed");return;}
+  if(alerts&TWAI_ALERT_BUS_OFF){dashboard_abort("bus off");return;}
+ }
+ if(now>=dashboard_deadline){dashboard_abort("120 s limit");return;}
+ if(tx_pending){if(now-tx_started>=100000){dash_failed++;dashboard_abort("TX timeout");}return;}
+ if(!ready){dashboard_abort("CAN unavailable");return;}
+ for(unsigned i=0;i<DASH_KIND_COUNT;i++){
+  if(now<dash_due[i])continue;
+  dash_values_t v=values[i];v.seq=dash_seq[i];
+  uint32_t id;twai_message_t m={0};
+  if(v.kind!=(dash_kind_t)i||!dash_encode(&v,&id,m.data)){dash_rejected++;dashboard_abort("invalid bench values");return;}
+  m.identifier=id;m.data_length_code=8;m.ss=1;
+  if(twai_transmit(&m,0)!=ESP_OK){dash_rejected++;dashboard_abort("TX rejected");return;}
+  dash_submitted++;dash_seq[i]++;tx_pending=true;tx_started=now;
+  dash_due[i]=now+(i==DASH_DYNAMICS?50000LL:250000LL);
+  return;
+ }
+}

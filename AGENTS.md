@@ -225,3 +225,16 @@ optional frames are bench observations, not authorization to change the
 ECU tune or publish a display protocol. Do not derive real accounting or
 TCU control from these observations. Run peer tests, preserve main and
 record ESP-IDF/physical verification separately.
+
+## Authorized dedicated dashboard BENCH branch (2026-12-23)
+
+Owner approved CAN1 dashboard, CAN2 MS3, CAN3 TurboLamik, and isolated
+bench TX/RX support only. Read [DASH CAN contract](docs/DASH_CAN_082.md).
+Maintain byte-identical dash_can.h and contract in all three branches.
+No production origin frames, raw vendor forwarding, TCU controls or
+change to persistent accounting. Gateway startup remains listen-only;
+CAN1 bench TX requires explicit confirmation and timeout, CAN2/3 always
+listen-only. SPEEDO CAN bench is opt-in, listen-only; preserve demo, preview,
+artwork and exact display configuration. No physical flash or traffic by
+this agent. Coordinate any new IDs/commands with affected repos; update
+status and run all peer host tests after changes.

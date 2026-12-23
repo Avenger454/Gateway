@@ -3,7 +3,7 @@ Bench-only ESP-IDF 5.5.x starter for ESP32-S3-N8R2. Not vehicle-ready. No CAN tr
 
 ## Development baseline
 
-Firmware `0.8.1` (development branch; main remains 0.8.0) starts CAN2 and CAN3 with adaptive scheduling,
+Firmware `0.8.2` (development branch; main remains 0.8.0) starts CAN2 and CAN3 with adaptive scheduling,
 RX STATUS polling, a 1 ms worker delay and 250 kHz hardware SPI.
 All three CAN interfaces remain listen-only. Each defaults to 500 kbps
 unless a valid saved bitrate overrides it. Check `config`, `can poll status`
@@ -226,3 +226,15 @@ reviewed MS3 tune. Host tests are not ESP-IDF or physical validation.
 
 `vehicle status` reports separate optional group freshness and scaled observations.
 `vehicle stats clear` clears telemetry RAM only, not CAN counters or stored totals.
+
+## Dedicated dashboard CAN BENCH (V0.8.2 contract)
+
+Owner-approved assignment: CAN1 Dashboard, CAN2 MS3, CAN3 TurboLamik.
+The [shared contract and two-bus bench procedure](docs/DASH_CAN_082.md)
+records wiring, IDs, source validity, explicit start/stop and safety limits.
+No real vehicle data publishing or control. Existing firmware defaults
+and older branches remain intact. ESP-IDF and physical tests pending.
+
+On isolated CAN1 at 500 kbps only, stop the native sequence bench then use
+`dash bench start confirm`, `dash status`, and `dash bench stop`. Auto-stop
+after 120 seconds. Normal startup stays listen-only.
