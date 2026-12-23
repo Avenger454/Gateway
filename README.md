@@ -11,6 +11,19 @@ and `can all` to verify the running board.
 
 ## MCP2515 worker scheduling
 
+For `can all`, `mcp report`, individual MCP status and periodic reports,
+the worker samples counters and registers. A separate task prints these
+snapshots asynchronously. A dual report occupies one of three queue slots.
+If the queue fills, the console reports skipped requests when it catches
+up. This count is separate from CAN frame drops. Wait for the complete
+report before clearing statistics.
+
+With an isolated simulator connected only to CAN2 and both senders stopped,
+run `python tests/mcp_reports.py --gateway COM12 --simulator COM13 --isolated`
+using the board ports on your machine and Python with pyserial. This test
+sends finite synthetic traffic, clears RAM counters and leaves diagnostics
+off. It never arms Gateway TX.
+
 With traffic stopped, save dumps and disable bench validation before
 selecting `can poll schedule adaptive` or `can poll schedule fixed`.
 Both channels share this temporary setting. Reboot selects adaptive.

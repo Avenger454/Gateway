@@ -10,6 +10,7 @@
 #include "esp_rom_sys.h"
 #include "esp_log.h"
 #include <stdint.h>
+#include <stdatomic.h>
 #include <stdio.h>
 #include <string.h>
 #define TAG "can2"
@@ -50,9 +51,14 @@ static unsigned active;
 static QueueHandle_t rx_queue[2];
 static unsigned queue_drops[2],queue_peak[2];
 static bench_t bench[2];
+static esp_err_t start_reports(void);
 esp_err_t can_mcp_queues_init(void){
  for(unsigned i=0;i<2;i++){rx_queue[i]=xQueueCreate(256,sizeof(can_mcp_frame_t));if(!rx_queue[i]){for(unsigned j=0;j<i;j++){vQueueDelete(rx_queue[j]);rx_queue[j]=NULL;}return ESP_ERR_NO_MEM;}}
- return ESP_OK;
+ esp_err_t e=start_reports();
+ if(e!=ESP_OK){
+  for(unsigned i=0;i<2;i++){vQueueDelete(rx_queue[i]);rx_queue[i]=NULL;}
+ }
+ return e;
 }
 bool can_mcp_receive(unsigned channel,can_mcp_frame_t *frame){return channel<2&&rx_queue[channel]&&frame&&xQueueReceive(rx_queue[channel],frame,0)==pdTRUE;}
 
@@ -390,26 +396,115 @@ void can_mcp_regs(void){
  const char *names[]={"CANSTAT","CANCTRL","CNF3","CNF2","CNF1","CANINTE","CANINTF","EFLG","TEC","REC","RXB0CTRL","RXB1CTRL"};
  for(unsigned i=0;i<sizeof(a);i++){uint8_t v;if(read_regs(a[i],&v,1)==ESP_OK)printf("%s=0x%02X\n",names[i],v);else printf("%s read failed\n",names[i]);}
 }
-void can_mcp_report(void){
- printf("CS1 GPIO%d=%d gap_us=%u spi_khz=%u\n",CAN_SPI_CS1,gpio_get_level(CAN_SPI_CS1),gap_us,spi_khz);
- printf("CAN%u SPI=%s hw_pass=%u hw_fail=%u sw_pass=%u sw_fail=%u\n",active+2,soft?"software":"hardware",C.hw_pass,C.hw_fail,C.sw_pass,C.sw_fail);
- printf("CAN%u rate=%u kbps ready=%d frames=%u ext=%u rtr=%u overflow_events=%u spi_errors=%u",active+2,rates[active],C.ready,C.frames,C.extended,C.remote,C.overruns,C.errors);
- const suspect_reads_t s=C.suspect;
- printf(" fps=%.1f peak_fps=%.1f suspect_reads=%u",C.fps,C.peak_fps,s.rx_status_ff+s.dlc_gt8+s.overflow_unconfirmed+canintf_ff[active]);
+// Only can_rx touches SPI and live counters. Queue both channels as one
+// item so a busy console cannot split a report or delay the next poll.
+typedef struct {
+ channel_t state;
+ bench_counts_t counts;
+ unsigned number,rates,gap,khz,overflow0,overflow1,reads[2];
+ unsigned status_reads,paired_reads,canintf_reads,canintf_ff;
+ unsigned irq_mismatch,depth,queue_peak,queue_drops;
+ uint64_t visits,sum_us;
+ int64_t service_max;
+ const char *source; // static string literal
+ int cs1,irq;
+ bool software,alternate,mode_ok,errors_ok;
+ uint8_t mode,eflg,errors[2];
+} mcp_snapshot_t;
+typedef struct {
+ mcp_snapshot_t channel[2];
+ const char *schedule;
+ unsigned passes,extra,productive;
+} mcp_report_t;
+static QueueHandle_t reports;
+static atomic_uint skipped_reports;
+
+static void snapshot(mcp_snapshot_t *r){
+ const unsigned i=active;
+ *r=(mcp_snapshot_t){
+  .state=C,.counts=bench_counts(&bench[i]),.number=i+2,.rates=rates[i],
+  .gap=gap_us,.khz=spi_khz,.cs1=gpio_get_level(CAN_SPI_CS1),.software=soft,
+  .overflow0=overflow0[i],.overflow1=overflow1[i],.alternate=alternate_buffers,
+  .reads={rx_count[i][0],rx_count[i][1]},.visits=service_count[i],
+  .sum_us=service_sum[i],.service_max=service_max[i],.source=can_mcp_poll_source(),
+  .status_reads=status_reads[i],.paired_reads=paired_reads[i],
+  .canintf_reads=canintf_reads[i],.canintf_ff=canintf_ff[i],
+  .irq_mismatch=irq_mismatch[i],.depth=uxQueueMessagesWaiting(rx_queue[i]),
+  .queue_peak=queue_peak[i],.queue_drops=queue_drops[i]
+ };
+ if(C.ready){
+  r->mode_ok=read_regs(0x0e,&r->mode,1)==ESP_OK && read_regs(0x2d,&r->eflg,1)==ESP_OK;
+  r->irq=gpio_get_level(IRQ);
+  r->errors_ok=read_regs(0x1c,r->errors,2)==ESP_OK;
+ }
+}
+
+static void print_snapshot(const mcp_snapshot_t *r){
+ printf("CS1 GPIO%d=%d gap_us=%u spi_khz=%u\n",CAN_SPI_CS1,r->cs1,r->gap,r->khz);
+ printf("CAN%u SPI=%s hw_pass=%u hw_fail=%u sw_pass=%u sw_fail=%u\n",r->number,r->software?"software":"hardware",r->state.hw_pass,r->state.hw_fail,r->state.sw_pass,r->state.sw_fail);
+ printf("CAN%u rate=%u kbps ready=%d frames=%u ext=%u rtr=%u overflow_events=%u spi_errors=%u",r->number,r->rates,r->state.ready,r->state.frames,r->state.extended,r->state.remote,r->state.overruns,r->state.errors);
+ const suspect_reads_t s=r->state.suspect;
+ printf(" fps=%.1f peak_fps=%.1f suspect_reads=%u",r->state.fps,r->state.peak_fps,s.rx_status_ff+s.dlc_gt8+s.overflow_unconfirmed+r->canintf_ff);
  printf(" rx_status_ff=%u dlc_gt8=%u overflow_unconfirmed=%u",s.rx_status_ff,s.dlc_gt8,s.overflow_unconfirmed);
- printf(" RXB0_overflow=%u RXB1_overflow=%u service_avg_us=%.1f service_max_us=%lld",overflow0[active],overflow1[active],service_count[active]?(double)service_sum[active]/service_count[active]:0.0,(long long)service_max[active]);
- printf(" buffer_policy=%s RXB0_reads=%u RXB1_reads=%u",alternate_buffers?"alternate":"rx0",rx_count[active][0],rx_count[active][1]);
- printf(" status_reads=%u paired_status=%u",status_reads[active],paired_reads[active]);
- printf(" poll_source=%s canintf_reads=%u canintf_ff=%u",can_mcp_poll_source(),canintf_reads[active],canintf_ff[active]);
- const rx_validation_t *v=&C.validation;
+ printf(" RXB0_overflow=%u RXB1_overflow=%u service_avg_us=%.1f service_max_us=%lld",r->overflow0,r->overflow1,r->visits?(double)r->sum_us/r->visits:0.0,(long long)r->service_max);
+ printf(" buffer_policy=%s RXB0_reads=%u RXB1_reads=%u",r->alternate?"alternate":"rx0",r->reads[0],r->reads[1]);
+ printf(" status_reads=%u paired_status=%u",r->status_reads,r->paired_reads);
+ printf(" poll_source=%s canintf_reads=%u canintf_ff=%u",r->source,r->canintf_reads,r->canintf_ff);
+ const rx_validation_t *v=&r->state.validation;
  printf(" irq_checks=%u irq_rejected=%u flag_errors=%u zero_checks=%u zero_pending=%u zero_rejected=%u zero_recovered=%u",
         v->irq_checks,v->irq_rejected,v->flag_errors,v->zero_checks,v->zero_pending,v->zero_rejected,v->zero_recovered);
- bench_report(&bench[active]);
- printf(" irq_mismatch=%u queue_depth=%u queue_peak=%u queue_drops=%u",irq_mismatch[active],rx_queue[active]?(unsigned)uxQueueMessagesWaiting(rx_queue[active]):0,queue_peak[active],queue_drops[active]);
- if(C.ready){uint8_t mode,e,counts[2];if(read_regs(0x0e,&mode,1)==ESP_OK&&read_regs(0x2d,&e,1)==ESP_OK)printf(" mode=0x%02X EFLG=0x%02X INT=%d",mode&0xe0,e,gpio_get_level(IRQ));
- if(read_regs(0x1c,counts,2)==ESP_OK)printf(" TEC=%u REC=%u",counts[0],counts[1]);}
+ bench_print_counts(&r->counts);
+ printf(" irq_mismatch=%u queue_depth=%u queue_peak=%u queue_drops=%u",r->irq_mismatch,r->depth,r->queue_peak,r->queue_drops);
+ if(r->mode_ok)printf(" mode=0x%02X EFLG=0x%02X INT=%d",r->mode&0xe0,r->eflg,r->irq);
+ if(r->errors_ok)printf(" TEC=%u REC=%u",r->errors[0],r->errors[1]);
  puts("");
 }
+
+static void report_task(void *arg){
+ (void)arg;
+ mcp_report_t report;
+ for(;;){
+  if(xQueueReceive(reports,&report,portMAX_DELAY)!=pdTRUE)continue;
+  unsigned skipped=atomic_exchange(&skipped_reports,0);
+  if(skipped)printf("ERR MCP report queue full; skipped=%u\n",skipped);
+  if(report.schedule){
+   printf("MCP schedule=%s active_passes=%u extra_passes=%u productive_passes=%u\n",
+          report.schedule,report.passes,report.extra,report.productive);
+  }
+  print_snapshot(&report.channel[0]);
+  if(report.schedule)print_snapshot(&report.channel[1]);
+ }
+}
+
+static esp_err_t start_reports(void){
+ reports=xQueueCreate(3,sizeof(mcp_report_t));
+ if(!reports)return ESP_ERR_NO_MEM;
+ if(xTaskCreatePinnedToCore(report_task,"can_report",4096,NULL,1,NULL,0)!=pdPASS){
+  vQueueDelete(reports);
+  reports=NULL;
+  return ESP_ERR_NO_MEM;
+ }
+ return ESP_OK;
+}
+
+static void queue_report(bool both){
+ // Single producer. Skip even the SPI reads if there is no room.
+ if(!uxQueueSpacesAvailable(reports)){atomic_fetch_add(&skipped_reports,1);return;}
+ mcp_report_t report={0};
+ unsigned previous=active;
+ if(both){
+  report.schedule=can_mcp_schedule();
+  report.passes=active_passes;
+  report.extra=extra_passes;
+  report.productive=productive_passes;
+  active=0;
+ }
+ snapshot(&report.channel[0]);
+ if(both){active=1;snapshot(&report.channel[1]);active=previous;}
+ if(xQueueSend(reports,&report,0)!=pdTRUE)atomic_fetch_add(&skipped_reports,1);
+}
+void can_mcp_report(void){queue_report(false);}
+void can_mcp_report_all(void){queue_report(true);}
 
 void can_mcp_test(void){
  if(!transport_ok||test_step>=0){puts("CAN2 SPI unavailable or GPIO test active");return;}
@@ -502,12 +597,6 @@ void can_mcp_poll(void){
  }
  active=previous;
 }
-void can_mcp_report_all(void){
- printf("MCP schedule=%s active_passes=%u extra_passes=%u productive_passes=%u\n",
-        can_mcp_schedule(),active_passes,extra_passes,productive_passes);
- unsigned previous=active;active=0;can_mcp_report();active=1;can_mcp_report();active=previous;
-}
-
 void can_mcp_tick(void){
  int64_t now=esp_timer_get_time();
  for(unsigned i=0;i<2;i++){channel_t *c=&channels[i];if(c->last_tick&&now>c->last_tick){c->fps=(c->frames-c->last_frames)*1000000.0/(now-c->last_tick);if(c->fps>c->peak_fps)c->peak_fps=c->fps;}c->last_tick=now;c->last_frames=c->frames;}

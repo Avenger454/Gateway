@@ -1,5 +1,194 @@
 # Firebird Gateway status
 
+## 2026-12-23 - SPEEDO visual and segmented endurance checks passed
+
+Patched Gateway 0.8.2 (9F8350AAFB8C, base 324ffeb) and simulator
+78d2395 on feature/v0.8.2, SPEEDO bench a8dc76d on feature/speedo-can.
+Two isolated 500 kbps buses. Synthetic cruise, idle, accel, shift,
+group 31 dropout, source interruption and cruise recovery. CAN2 received
+18180/18180, SPEEDO 3159/3159. Owner visually confirmed both pages and
+needles including signal loss and recovery. No FPS/CPU measurement.
+
+Separate endurance run with cruise at 180 target source slots/s. Fifteen
+individually started 120 s dashboard sessions, 30 minutes cumulative with
+gaps, no continuous 30-minute TX claim. Gateway uptime restarted between
+early serial connections. Ports held open for sessions 4 through 15.
+Each session included 12 live can all requests. Simulator sent 22500
+per session including lead-in and tail. CAN2 received 337500/337500,
+peak reported service gap 3311 us. No reported MCP overflow, queue drop
+or SPI error. One suspect read on unused CAN3 in session 2, cause unknown.
+SPEEDO accepted 49183/49183 dashboard frames (35089 dynamics, 7048 trip,
+7046 odometer). No new malformed frames, duplicates, sequence jumps or
+backlog flushes. All 15 deadline stops restored listen-only ESP_OK and
+SPEEDO expired. Simulator stopped bench rate 10, pending zero.
+No code, build or flash changes. Monitor CAN3 before loaded testing.
+Wire latency, precise expiry timing and real vehicle behavior unverified.
+
+## 2026-12-23 - Patched Gateway dashboard test with live reports passed
+
+Gateway local 0.8.2 patch (image 9F8350AAFB8C) atop 324ffeb and simulator
+78d2395 on feature/v0.8.2, SPEEDO a8dc76d on feature/speedo-can.
+Two isolated 500 kbps buses. Synthetic cruise at 180 target slots/s,
+3240 frames then 1440 after idle. CAN2 received all 4680 including
+during 12 periodic reports and repeated can all commands. No overflow,
+queue warnings, SPI errors or queue drops. CAN2 max gap 2404 us.
+CAN3 suspect reads remained at one from baseline. Gateway completed
+813 CAN1 TX. SPEEDO accepted 579 dynamics, 117 trip and 117 odometer,
+no new sequence jumps, duplicates or malformed frames. Validity F/C/F/0
+confirmed expiry, recovery and final invalidation. Restored listen-only
+ESP_OK, diagnostics off and simulator stopped bench rate 10, pending zero.
+No build or flash. Visual behavior, precise expiry and endurance remain
+untested in this run.
+
+## 2026-12-23 - Gateway MCP report fix verified on isolated CAN2
+
+Local 0.8.2 patch atop 324ffeb, simulator 78d2395 on feature/v0.8.2,
+SPEEDO a8dc76d on feature/speedo-can. The receive worker snapshots
+registers and counters, preserving SPI ownership and scheduling. A core 0
+task prints from a three-item queue and reports skipped snapshots.
+Benchmark bitmaps and evidence buffers stay with their owner.
+
+All peer host suites and Gateway snapshot test passed. SPEEDO integration
+used one identical header in temporary copies for Zig. Initial console
+test failed during report checks. Corrected escaped header and warning
+newlines and added a header check. ESP-IDF 5.5.6 build and COM12 app
+write verified. Final SHA-256
+9F8350AAFB8CAE6E2C51473005EB6814398899E314241A9C5EFA0CC0E802CB1D.
+
+Final tests/mcp_reports.py run at 500 kbps, simulated cruise 180 target
+slots/s. Quiet, vehicle status, can2 status, can3 status, mcp report
+and can all each received 1080/1080. Five queries per active case.
+CAN2 peak service gaps for mcp report and can all were 2544 and 2256 us
+respectively. Separate diag on run received 3240/3240 with 19 reports,
+2407 us maximum and no queue warnings. No MCP overflows, SPI errors,
+suspect reads or frame queue drops. Dashboard TX off throughout. Restored
+diag off and stopped simulator bench rate 10, pending zero.
+
+Still untested on this patch: saturated console, simultaneous loaded MCP
+channels, dashboard TX and endurance. Next repeat dashboard integration
+with live reports. No GPIO, storage, protocol or version change.
+
+## 2026-12-23 - Two-bus retest after reported CAN1 termination correction
+
+Gateway 324ffeb and simulator 78d2395 on feature/v0.8.2, SPEEDO a8dc76d
+on feature/speedo-can. Owner reported correcting a 120 ohm reading on
+CAN1. Final resistance not independently measured. Synthetic cruise at
+500 kbps, 180 target source slots/s, periodic diagnostics off and full
+MCP reports only during source idle. CAN2 received 3240 + 1440 of 4680
+with no overflow or drops. CAN3 suspect reads stayed at seven from baseline.
+SPEEDO accepted 573 dynamics, 116 trip and 116 odometer frames matching
+805 completed CAN1 TX. No new malformed frames, duplicates or jumps.
+Validity F/C/F/C/0 confirmed expiry and recovery. Gateway restored
+listen-only, simulator stopped at bench rate 10 with pending zero.
+No firmware changes, build or flash. No visual or exact timing check.
+Live reporting issue still open. This run does not isolate termination
+effects from the change in diagnostic timing.
+
+## 2026-12-23 - CAN2 loss reproduced by dual MCP console reports
+
+Gateway 324ffeb and simulator 78d2395 on feature/v0.8.2, SPEEDO
+a8dc76d on feature/speedo-can. Isolated synthetic CAN2 cruise at 500 kbps,
+180 target slots/s, adaptive scheduling, diag off, dashboard TX disabled.
+Initial host poll was early, so subsequent tests waited for pending zero.
+Four 3240-frame trials received 3239 with vehicle status plus can all,
+3240 quiet, 3240 with vehicle status, 3239 with can all alone.
+
+Separate 1080-frame trials with diagnostic counters cleared before each
+run. Five live queries per run except quiet. Read final counts after stop.
+
+| Query | CAN2 RX | RXB0 overflow events | Max CAN2 service gap (us) |
+|---|---:|---:|---:|
+| vehicle status | 1080 | 0 | 1424 |
+| can2 status | 1080 | 0 | 11698 |
+| mcp report | 1075 | 5 | 22044 |
+| can all | 1076 | 5 | 22067 |
+| quiet | 1080 | 0 | 2107 |
+
+No SPI errors, suspect reads or software queue drops. Count deficits and
+overflow events are separate metrics. Both dual reports run synchronously
+in can_worker before can_mcp_poll (main/main.c). can_mcp_report_all
+prints both channels and reads registers in main/can_mcp.c. The measured
+gaps span nearly four nominal frame periods. Individual print and SPI
+durations were not measured. Periodic diagnostics share this path.
+
+Use vehicle status during traffic and request full reports after stop.
+Next test bounded worker snapshots with console formatting outside the
+worker, keeping SPI ownership and checking both buses under load. No
+firmware edits, build or flash. Simulator stopped, bench rate 10, pending
+zero. Dashboard TX stayed disabled. Repeat dashboard test after correction.
+
+## 2026-12-23 - Two-bus retest, repeatable CAN2 overflow
+
+Gateway 324ffeb and simulator 78d2395 on feature/v0.8.2, SPEEDO a8dc76d
+on feature/speedo-can. Initial idle counters showed CAN2 27 frames,
+5 overflow events and 14 suspect reads before test traffic. Origin
+unknown. With a clean baseline, isolation passed 0/360/0 on CAN1/2/3
+and SPEEDO saw no simulator frames.
+
+Three synthetic cruise trials at 180 target slots/s, 500 kbps. Each
+CAN2 run received 3239/3240 then 1440/1440 after recovery. One overflow
+per trial, RXB0 confirmed in trials 2 and 3. No queue drops or SPI errors.
+Starting dashboard TX first in trial 3 did not prevent loss. Maximum
+reported CAN2 service interval 22470 us. Cause not established.
+
+Gateway CAN1 completed 941 + 941 + 1049 TX. SPEEDO accepted 2091 dynamics,
+420 trip and 420 odometer frames, zero bad, duplicates or jumps. Validity
+F to C to F to 0 confirmed source expiry, recovery and final expiry.
+No exact expiry timing or visual verification. Restored CAN1 listen-only
+ESP_OK, simulator stopped bench rate 10, pending zero. No build or flash.
+Next compare equal CAN2 loads with dashboard disabled and trace service
+gaps against overflow events before changing scheduling.
+
+## 2026-12-23 - Isolation retest reached CAN3 instead of CAN2
+
+Gateway 324ffeb and CAN-Simulator 78d2395 on feature/v0.8.2, SPEEDO
+a8dc76d on feature/speedo-can. Simulator completed 360 cruise TX at
+500 kbps with no rejects or TX failures. Only CAN3 accepted the nine
+MS3 groups (40 each). CAN1 and CAN2 accepted none. SPEEDO reported
+zero received or ignored frames. Gateway dashboard TX remained disabled.
+Restored stopped bench profile at 10 fps, pending zero. No rebuild or
+flash. Check simulator connection to the CAN2 MCP (CS10, INT14) and
+repeat isolation before dashboard transmission and expiry tests.
+
+## 2026-12-23 - SPEEDO bench enabled, isolation check failed
+
+Gateway 324ffeb and simulator 78d2395 on feature/v0.8.2, SPEEDO a8dc76d
+on feature/speedo-can. All standalone host suites passed. ESP-IDF 5.5.6
+P4 build with SPEEDO_CAN_BENCH ON and SPEEDO_TELEMETRY_PREVIEW OFF
+passed. COM8 application SHA-256
+253B259773011F415CCF70B951B012CB974FA1231E68808B82BA82836124C01D.
+Flash verified. SPEEDO a8dc76d-dirty (local status notes) reported
+listen-only ESP_OK at 500 kbps. Local build cache retains bench mode.
+
+Simulator drive cruise at 180 target slots/s. First run stopped after
+330 TX when multiple channels showed fresh g42. SPEEDO ignored 330.
+Confirmation run completed 360 TX, each CAN1/2/3 counted 360 with 40
+per group, all expired after idle. Expected CAN2 only. Cause unknown.
+Gateway TX never armed. Simulator restored stopped bench at 10 fps.
+Check for bridged networks and repeat isolation test before CAN1 TX.
+Dashboard reception, expiry, recovery and visual checks still pending.
+
+## 2026-12-23 - Dashboard branch application flash verified
+
+Gateway 324ffeb and CAN-Simulator 78d2395 on feature/v0.8.2, SPEEDO
+a8dc76d on feature/speedo-can. Shared dashboard header and contract
+matched. All ESP-IDF 5.5.6 builds and standalone host suites passed.
+Gateway drive integration passed. SPEEDO cross-project integration hit
+duplicate declarations with Zig and separate pragma-once headers. Both
+paths passed using temporary copies resolving one identical header.
+No firmware edits. Follow up on portable include guards across peers.
+
+Esptool verified all application writes at 0x10000. SHA-256 below.
+
+- COM12 Gateway 887183D02D795DE11E11B6BCB1C1B057A437DA5C57458E8639008F23462F5B69
+- COM13 Simulator 9F359D2B70483CB5D9391A4D65199DF4D87BCE30E8E6C8F01C888A5563FD8736
+- COM8 SPEEDO 2BE89893D2B818F50C9D5FC8F2F8CBF2BB29B66A193F7FACC7188F9ABB5AF340
+
+Boot verified 0.8.2 on both S3 boards, dashboard TX inactive and
+simulator stopped with zero attempts. P4 v3.2 reported SPEEDO a8dc76d,
+32 MB flash and app_main returned. No physical traffic or visual test.
+Verify display, board pins and isolated two-bus wiring before bench testing.
+
 ## 2026-12-23 · Dedicated dashboard CAN BENCH
 
 Branch `feature/v0.8.2` from `1ccb7dfc3f8d96e9f84b7457aca10ea23215d894`. Owner approved CAN1 dashboard,

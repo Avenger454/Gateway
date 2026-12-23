@@ -271,4 +271,17 @@ static inline unsigned bench_expected(const char *p){
  }
  return n;
 }
-static inline void bench_report(const bench_t *v){printf(" bench=%d unique=%lu bad=%lu duplicates=%lu reordered=%lu missing_to_high=%lu next=%lu out_of_range=%lu",v->enabled,(unsigned long)v->unique,(unsigned long)v->bad,(unsigned long)v->duplicates,(unsigned long)v->reordered,(unsigned long)(v->high-v->unique),(unsigned long)v->high,(unsigned long)v->out_of_range);}
+// Copy only the counters, never the benchmark bitmap or sample buffers.
+typedef struct {
+ bool enabled;
+ uint32_t unique,bad,duplicates,reordered,high,out_of_range;
+} bench_counts_t;
+static inline bench_counts_t bench_counts(const bench_t *v){
+ return (bench_counts_t){v->enabled,v->unique,v->bad,v->duplicates,v->reordered,v->high,v->out_of_range};
+}
+static inline void bench_print_counts(const bench_counts_t *v){printf(" bench=%d unique=%lu bad=%lu duplicates=%lu reordered=%lu missing_to_high=%lu next=%lu out_of_range=%lu",v->enabled,(unsigned long)v->unique,(unsigned long)v->bad,(unsigned long)v->duplicates,(unsigned long)v->reordered,(unsigned long)(v->high-v->unique),(unsigned long)v->high,(unsigned long)v->out_of_range);}
+
+static inline void bench_report(const bench_t *v){
+ bench_counts_t counts=bench_counts(v);
+ bench_print_counts(&counts);
+}
