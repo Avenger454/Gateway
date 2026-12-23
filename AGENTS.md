@@ -3,9 +3,10 @@
 These instructions apply throughout this repository. Read [STATUS.md](STATUS.md)
 for the current development stage, open issues and verification limits.
 
-The main firmware baseline is 0.7.3-stage6b (`a267f79`) with adaptive MCP
-scheduling. Check the target revision and STATUS.md for version-specific
-guidance. The workflow and data protection rules apply to all branches.
+The main firmware baseline is 0.8.0, incorporating adaptive MCP scheduling
+from 0.7.3-stage6b (`a267f79`) and the initial receive-only tune decoder.
+Check the target revision and STATUS.md for version-specific guidance. The
+workflow and data protection rules apply to all branches.
 
 ## 1. Project overview
 
@@ -203,7 +204,9 @@ untested hardware, remaining limitations and recommended follow-up.
 ## Initial 0.8 CAN work and VS Code handoff
 
 Read `docs/INITIAL_CAN_CONTRACT.md` before changing decoder or simulator data.
-Both repositories use `feature/v0.8` and contract `tunes-20261218-a`.
+Both repositories now have V0.8.0 on `main` (merged 2026-12-23) and
+use contract `tunes-20261218-a`. Preserve local work; create or select a
+separate development branch for subsequent firmware changes.
 Keep `main/tune_can.h` byte-identical between them. Run the host tests in both
 repositories for contract changes. Preserve original benchmark mode, isolation,
 listen-only Gateway behavior and simulation-only storage. ID1600 is raw and
