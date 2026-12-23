@@ -1,5 +1,15 @@
 # Firebird Gateway status
 
+## 2026-12-23 · V0.8.0 merged to main
+
+The owner reported validation and confirmed V0.8.0 running on both the Gateway and CAN-Simulator, then authorized merging. [PR #6](https://github.com/Avenger454/Gateway/pull/6) merged the existing feature/v0.8 firmware revision `13453f88c1d1f0db1291d99aa09e274aa602dee4` into main at `1c665224db999d34ff8dead89b04a6144d8917fc`. The peer's [PR #1](https://github.com/Avenger454/CAN-Simulator/pull/1) merged at `24647e841bbef061d6e0e98a1aa7b9a385eea910`. Both main branches now declare PROJECT_VER 0.8.0. The shared contract `tunes-20261218-a` and byte-identical `main/tune_can.h` were verified on both main branches after merging.
+
+The initial MS3 group 0/2/3 decoder and per-bus freshness diagnostics are now on main. All three CAN interfaces remain listen-only; FRAM totals remain bench simulation only.
+
+Verification: prior host-test evidence is retained below. No fresh build, flash, physical traffic, serial capture, or new FRAM test was performed during the merge. No new test logs or running-image hashes accompanied the owner's confirmation; this is a user-confirmed bench baseline, not independent vehicle qualification. No GPIO, firmware settings, CAN definitions, tune files or persistent-storage layouts were changed during the merge or this documentation update.
+
+Next: synchronize local main branches in VS Code after preserving any local work. Continue verified MS3 and TCU message decoding; ID1600 is still raw and uncalibrated, legacy AFR is diagnostic only, and display/control integration and real vehicle accounting remain pending. Preserve simulator isolation and regression checks. Historical status entries below describe their recorded revisions, not the current main version.
+
 ## 2026-12-18 · Initial 0.8 tune CAN implementation
 
 Branch `feature/v0.8`, starting revision `60d5fa4`. Peer repositories are
