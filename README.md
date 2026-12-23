@@ -3,7 +3,7 @@ Bench-only ESP-IDF 5.5.x starter for ESP32-S3-N8R2. Not vehicle-ready. No CAN tr
 
 ## Development baseline
 
-Firmware `0.7.3-stage6b` starts CAN2 and CAN3 with adaptive scheduling,
+Firmware `0.8.0` starts CAN2 and CAN3 with adaptive scheduling,
 RX STATUS polling, a 1 ms worker delay and 250 kHz hardware SPI.
 All three CAN interfaces remain listen-only. Each defaults to 500 kbps
 unless a valid saved bitrate overrides it. Check `config`, `can poll status`
@@ -209,3 +209,10 @@ ADS1115 conversions and sender conditioning; MCP2515 driver; TWAI initialization
 
 ## Bench checks
 Boot without peripherals; expect FRAM unavailable and simulation logs. Connect FRAM with power off, reboot, verify load and save. Power cycle and confirm simulated miles resume. Connect ADS1115 and verify probe succeeds. GPS byte count should appear when receiver transmits. Example expected MPG about 18.32 at 65 mph (3.55 gal/hr). Do not connect to vehicle CAN yet.
+
+## Initial 0.8 CAN support
+
+See [initial CAN contract and bench commands](docs/INITIAL_CAN_CONTRACT.md).
+Use `feature/v0.8` in Gateway and CAN-Simulator together. Host tests:
+`python tests/run_host_tests.py`. ESP-IDF build and hardware checks remain
+required; host tests do not establish on-wire reception.

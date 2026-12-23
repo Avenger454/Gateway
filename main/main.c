@@ -1,4 +1,5 @@
 #include "vehicle.h"
+#include "telemetry.h"
 #include "storage.h"
 #include "adc.h"
 #include "gps.h"
@@ -73,9 +74,10 @@ static void command_impl(const char *s){
  }
  char can_alias[96];
  if(!strncmp(s,"can3 ",5)){snprintf(can_alias,sizeof(can_alias),"can2 %s",s+5);s=can_alias;}
- if(!strcmp(s,"help"))puts("help | version | status | can status | can timing | can timing default/75/85/875 | can timing save | can timing factory | can sjw 0/1/2/3/4 | can all | can poll 1/2/5/10/pause/status | can poll source rxstatus/canintf | can poll schedule fixed/adaptive | can log on/off | can2/can3 status (same commands) | can2 regs | can2 log on/off | can2 test | can2 reset | can2 raw | can2 pins | can2 gpio test | can2 spi hw/sw | can2 spi 100/250/500/1000 | can2 repeat | can2 patterns | can2 patterns reverse | can2 gap 0/10/25/50/100/1000/10000 | can bench on/off | can bench dump <channel> <expected> | can stats clear | can2 bench on/off | can2 stats clear | can2 buffer rx0/alternate | diag on/off | config | can/can2/can3 bitrate 125/250/500/1000 | trip status | trip reset a/b | trip recover confirm");
+ if(!strcmp(s,"help"))puts("help | version | status | vehicle status | can status | can timing | can timing default/75/85/875 | can timing save | can timing factory | can sjw 0/1/2/3/4 | can all | can poll 1/2/5/10/pause/status | can poll source rxstatus/canintf | can poll schedule fixed/adaptive | can log on/off | can2/can3 status (same commands) | can2 regs | can2 log on/off | can2 test | can2 reset | can2 raw | can2 pins | can2 gpio test | can2 spi hw/sw | can2 spi 100/250/500/1000 | can2 repeat | can2 patterns | can2 patterns reverse | can2 gap 0/10/25/50/100/1000/10000 | can bench on/off | can bench dump <channel> <expected> | can stats clear | can2 bench on/off | can2 stats clear | can2 buffer rx0/alternate | diag on/off | config | can/can2/can3 bitrate 125/250/500/1000 | trip status | trip reset a/b | trip recover confirm");
  else if(!strcmp(s,"version"))printf("Firmware %s\n",esp_app_get_description()->version);
  else if(!strcmp(s,"status"))status_requested=true;
+ else if(!strcmp(s,"vehicle status"))telemetry_report(esp_timer_get_time());
  else if(!strcmp(s,"can2 spi 100"))can_mcp_speed(100);
  else if(!strcmp(s,"can2 spi 250"))can_mcp_speed(250);
  else if(!strcmp(s,"can2 spi 500"))can_mcp_speed(500);
@@ -234,7 +236,7 @@ void app_main(void){
   serial_cmd_poll(command);
   can_native_poll();
   can_mcp_frame_t frame;
-  for(unsigned i=0;i<2;i++)for(unsigned j=0;j<256&&can_mcp_receive(i,&frame);j++){} /* Bench consumer; decoding later. */
+  for(unsigned i=0;i<2;i++)for(unsigned j=0;j<256&&can_mcp_receive(i,&frame);j++){telemetry_feed(i+2,frame.id,frame.extended,frame.remote,frame.dlc,frame.data,frame.timestamp_us);}
   uint8_t buf[256];int n;int64_t now=esp_timer_get_time();
   while((n=uart_read_bytes(UART_NUM_1,buf,sizeof(buf),0))>0)gps_feed(&gps,buf,n,esp_timer_get_time());
   if(adc_ok&&now-last_adc>=25000){last_adc=now;e=adc_read(channel,&volts[channel]);if(e!=ESP_OK){volts[channel]=NAN;adc_errors++;}channel=(channel+1)%4;}

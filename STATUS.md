@@ -1,8 +1,54 @@
 # Firebird Gateway status
 
-**2026-12-18 · Main firmware `0.7.3-stage6b`**
+## 2026-12-18 · Initial 0.8 tune CAN implementation
 
-The [main firmware](CMakeLists.txt) integrates the tested adaptive scheduling
+Branch `feature/v0.8`, starting revision `60d5fa4`. Peer repositories are
+`Avenger454/Gateway` and `Avenger454/CAN-Simulator`, both `feature/v0.8`.
+Contract: `tunes-20261218-a`; see [CAN contract](docs/INITIAL_CAN_CONTRACT.md)
+for tune hashes, provenance, frame table, console examples and handoff sequence.
+
+Added main/telemetry.c and telemetry.h, native and queued MCP receive hooks, and vehicle status. Per-bus decoding is main-task owned; 500 ms freshness and malformed-frame accounting are independent per group. Existing simulated accounting remains the only source for stored totals.
+
+MS3 advanced realtime base is **1536**, not default 1520 or dash 1512.
+Groups 0/2/3 are supported. ID1600 remains **raw and uncalibrated**: matching
+MS3 CANADC11/12/13 receive fields does not prove TCU units or encoding.
+TCU v2 is disabled in the reviewed tune; no v2 frames or torque-control actions
+were added. AFR in MS3 group3 is deprecated and diagnostic only. Authoritative
+AFR, speed, semantic gear/temp/torque, dynamic shift scenarios, display transport
+and control integration are follow-up work. No tune files were modified.
+
+Validation performed in Linux host environment:
+
+- Gateway C11 tests passed with -Wall -Wextra -Werror -pedantic: literal vendor
+  frames, byte order, signed temperatures, scaling, malformed DLC, timestamp
+  ordering, unrelated IDs, extended/RTR rejection, three-bus isolation and expiry.
+- Simulator fixture tests passed: 200-frame allocation, exact expected bytes,
+  MS3-only profile and sequence wrap. Real command/scheduler source also passed
+  with a fake TWAI driver: stopped default, idle/pending guards, finite runs,
+  raw profile, original mixed benchmark, stop and invalid commands.
+- Shared contract headers are byte-identical. Cross-repo fixture/decoder tests
+  passed; git diff --check passed.
+- ESP-IDF is absent in this environment. **Firmware build NOT run.** Host
+  stubs do not validate SDK integration, electrical timing or on-wire delivery.
+- No flash, serial session, physical traffic, FRAM writes or hardware tests.
+
+Next in VS Code: save local edits, fetch/pull feature/v0.8 in BOTH repositories,
+review the contract and run idf.py build under ESP-IDF 5.5.6/esp32s3 before
+flashing. Then use the authorized isolated bench to compare per-ID counts and
+freshness on all three Gateway buses. Disable the sequence benchmark validator
+for vehicle payloads. Retain benchmark regression as a separate profile.
+
+Coordination scope: both sender/receiver implementations in this change share
+the exact contract. SPEEDO main protocol-loader tree and DashControl_S3 README
+were reviewed for downstream scope; no display/control message is introduced.
+SPEEDO main MegaSquirt JSON uses base 1520 and labels legacy AFR as lambda;
+it is not compatible with this tune without a separate reviewed change.
+DashControl_S3 main has no CAN protocol paths. Full downstream rollout is deferred.
+All earlier hardware measurements below apply to their recorded revisions only.
+
+**2026-12-18 · Main firmware `0.7.3-stage6b` · Development firmware `0.8.0`**
+
+The main firmware integrates the tested adaptive scheduling
 baseline from `a267f79` and retains the project instructions from `f3153f2`.
 It uses a dedicated MCP worker, receive queues, persistent native timing
 and a 1 kHz tick. The merge adds no firmware changes to the tested build.
@@ -10,6 +56,23 @@ and a 1 kHz tick. The merge adds no firmware changes to the tested build.
 **Bench simulation only.** The firmware listens on three CAN interfaces and
 reports sensor data. Fixed example inputs still drive all accumulated totals.
 No production odometer or vehicle integration has been verified.
+
+## 2026-12-18 · Gateway 0.8.0 development
+
+Local branch `feature/v0.8` starts at main merge `14623de`. Only the version and
+documentation changed. Adaptive CAN scheduling remains unchanged.
+
+ESP-IDF 5.5.6 built the 329,392-byte ESP32-S3 application. Esptool
+confirmed version `0.8.0`, a valid checksum and a valid image hash.
+File SHA-256 is `BD281B93A56DC992C1A3AA91FE5959F6028D750AA2143044A3FCE26AE679EAA1`.
+
+Flashed only the Gateway application on COM12 at `0x10000` and verified
+the flash hash. The console changed from `0.7.3-stage6b` to `0.8.0` after
+reboot. All three interfaces reported 500 kbps. CAN2 and CAN3 were ready
+with adaptive scheduling. The idle check saw zero frames and no reported
+CAN or SPI errors. No traffic test was run. CPU headroom under vehicle traffic and
+live decoding remain unverified. Next, verify MegaSquirt and TurboLamik
+message definitions before implementing decoders.
 
 ## 2026-12-18 · Application development baseline
 
