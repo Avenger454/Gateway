@@ -1,5 +1,15 @@
 # Firebird Gateway status
 
+## 2026-12-24 - Main baseline and next development phase
+
+All four local main branches advanced to bench-integration-2026-12-24
+(Gateway 5b133f6, CAN-Simulator 87f8a2c, SPEEDO d5f2b08, DashControl
+5b6cdb3). Only documentation changed after the tag. The tested firmware,
+local configurations and CAN contracts remain unchanged. No new hardware
+test or flash. The next development phase is 0.9.0. Carry forward the
+CAN2 zero-header investigation and repeat the endurance test on soldered
+hardware. Keep the tagged bench baseline available for comparison.
+
 ## 2026-12-24 - Four-device integration baseline
 
 Local tag bench-integration-2026-12-24. Pre-baseline source revisions:

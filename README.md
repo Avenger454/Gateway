@@ -1,11 +1,13 @@
 # Firebird Gateway
 Bench-only ESP-IDF 5.5.x starter for ESP32-S3-N8R2. Not vehicle-ready. Listen-only at startup. Only an explicitly authorized isolated CAN1 bench session may transmit. No real odometer updates. See the [four-device baseline](docs/BENCH_INTEGRATION_2026-12-24.md). Simulation uses separate FRAM slots at 0x1000 and 0x1080. Never migrate simulated totals into vehicle records.
 
-## Development baseline
+## Main baseline
 
-Firmware `0.8.2` (development branch; main remains 0.8.0) starts CAN2 and CAN3 with adaptive scheduling,
+The next development phase is 0.9.0.
+
+Firmware `0.8.2` starts CAN2 and CAN3 with adaptive scheduling,
 RX STATUS polling, a 1 ms worker delay and 250 kHz hardware SPI.
-All three CAN interfaces remain listen-only. Each defaults to 500 kbps
+All three CAN interfaces start listen-only. Each defaults to 500 kbps
 unless a valid saved bitrate overrides it. Check `config`, `can poll status`
 and `can all` to verify the running board.
 
