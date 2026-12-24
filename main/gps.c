@@ -14,6 +14,35 @@ static bool coord(const char *s,const char *hem,bool lat,double *out){
  if(lat?(*hem!='N'&&*hem!='S'):(*hem!='E'&&*hem!='W'))return false;
  *out=(d+m/60)*((*hem=='S'||*hem=='W')?-1:1);return true;
 }
+
+// RMC ddmmyy and hhmmss[.fraction]. Use 2000..2099; reject impossible
+// dates/leap seconds and invalid fields rather than manufacturing wall time.
+static bool digits(const char *s,size_t n){
+ for(size_t i=0;i<n;i++)if(s[i]<'0'||s[i]>'9')return false;
+ return true;
+}
+static unsigned pair(const char *s){return (unsigned)(s[0]-'0')*10+(unsigned)(s[1]-'0');}
+static bool utc_value(const char *time,const char *date,uint64_t *out){
+ if(strlen(date)!=6||!digits(date,6)||strlen(time)<6||!digits(time,6))return false;
+ unsigned hh=pair(time),mm=pair(time+2),ss=pair(time+4);
+ unsigned d=pair(date),m=pair(date+2),y=2000+pair(date+4);
+ const unsigned days_month[]={31,28,31,30,31,30,31,31,30,31,30,31};
+ if(hh>23||mm>59||ss>59||m<1||m>12||d<1||d>days_month[m-1]+(m==2&&y%4==0))return false;
+ uint32_t fraction=0,scale=100000;
+ if(time[6]){
+  if(time[6]!='.'||!time[7])return false;
+  for(const char *p=time+7;*p;p++){
+   if(*p<'0'||*p>'9')return false;
+   if(scale){fraction+=(unsigned)(*p-'0')*scale;scale/=10;}
+  }
+ }
+ uint64_t days=10957; // 1970-01-01 to 2000-01-01
+ for(unsigned year=2000;year<y;year++)days+=365+(year%4==0);
+ for(unsigned month=1;month<m;month++)days+=days_month[month-1]+(month==2&&y%4==0);
+ days+=d-1;
+ *out=((days*24+hh)*60*60+(uint64_t)mm*60+ss)*1000000+fraction;return true;
+}
+
 static void parse(gps_t *g,int64_t now){
  char *s=g->line,*star=strchr(s,'*');
  if(!star||strlen(star)!=3){g->bad++;return;}
@@ -28,6 +57,7 @@ static void parse(gps_t *g,int64_t now){
   double speed;g->rmc_us=now;
   g->rmc_valid=!strcmp(f[2],"A")&&number(f[7],&speed)&&speed>=0;
   if(g->rmc_valid)g->mph=speed*1.150779448;
+  g->utc_valid=n>=10&&!strcmp(f[2],"A")&&utc_value(f[1],f[9],&g->utc_unix_us);
  }else if(!strcmp(f[0]+2,"GGA")&&n>=9){
   double quality,sats,hdop,lat,lon;g->gga_us=now;
   g->satellites=number(f[7],&sats)&&sats>=0&&sats<=255?(unsigned)sats:0;
@@ -50,3 +80,4 @@ void gps_feed(gps_t *g,const uint8_t *data,size_t n,int64_t now){
 static bool fresh(int64_t t,int64_t now){return t>0&&now>=t&&now-t<=3000000;}
 bool gps_speed_valid(const gps_t *g,int64_t now){return g->rmc_valid&&fresh(g->rmc_us,now);}
 bool gps_position_valid(const gps_t *g,int64_t now){return g->gga_valid&&fresh(g->gga_us,now);}
+

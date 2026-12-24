@@ -1,4 +1,5 @@
 #include "can_native.h"
+#include "logging.h"
 #include "telemetry.h"
 #include "can_bench.h"
 #include "can_config.h"
@@ -62,7 +63,9 @@ void can_native_poll(void){
  if(!ready)return;
  twai_message_t m;
  for(unsigned i=0;i<128&&twai_receive(&m,0)==ESP_OK;i++){
-  telemetry_feed(1,m.identifier,m.extd,m.rtr,m.data_length_code,m.data,esp_timer_get_time());
+  int64_t received_us=esp_timer_get_time();
+  logging_can_rx(1,m.identifier,m.extd,m.rtr,m.data_length_code,m.data,received_us);
+  telemetry_feed(1,m.identifier,m.extd,m.rtr,m.data_length_code,m.data,received_us);
   frames++;if(m.extd)extended++;if(m.rtr)rtr++;
   if(bench.enabled)bench_feed(&bench,m.identifier,m.extd,m.rtr,m.data_length_code,m.data,esp_timer_get_time(),-1,NULL,NULL);
   if(log_frames&&shown<5){
@@ -180,3 +183,4 @@ void can_native_dashboard_service(const dash_values_t values[DASH_KIND_COUNT],in
   return;
  }
 }
+

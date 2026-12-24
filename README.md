@@ -253,3 +253,11 @@ and older branches remain intact. ESP-IDF and physical tests pending.
 On isolated CAN1 at 500 kbps only, stop the native sequence bench then use
 `dash bench start confirm`, `dash status`, and `dash bench stop`. Auto-stop
 after 120 seconds. Normal startup stays listen-only.
+
+
+## v0.9.0 bench acquisition
+
+See [Logging and motion bring-up](docs/LOGGING_MOTION_090.md) for the new
+VPB1 record format, RAM/test and optional USB storage, ICM-42688-P SPI3
+setup, bench commands, and offline decoder. Both logging and IMU require
+explicit start; USB MSC and IMU hardware are disabled in the default build.

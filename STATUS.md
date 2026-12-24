@@ -1,5 +1,29 @@
 # Firebird Gateway status
 
+## 2026-12-24 — v0.9.0 initial logging and motion branch
+
+Development-only implementation atop main b3b67b1. Added VPB1 binary raw RX,
+ADC, GPS/UTC and IMU records, 512-record nonblocking queue, separately
+scheduled writer, bounded RAM/test sinks and an opt-in experimental USB
+MSC file sink (separate build, UART0-only console). Default USB Serial/JTAG
+and existing CAN roles, configuration/FRAM and bench-only accounting remain
+unchanged. No new CAN messages, Simulator change, or production persistence.
+ICM-42688-P SPI3 driver is disabled by default, requires explicit verified
+GPIO configuration and runtime start; nominal 1 kHz FIFO, ±4g, ±500 dps,
+raw sensor axes and estimated host time, no calibrated vehicle motion yet.
+See docs/LOGGING_MOTION_090.md for wiring, format, commands and bench tests.
+
+Host verification: GCC existing benchmark, telemetry, dashboard, cross-repo
+drive fixture (local 0.8.2 Simulator snapshot), binary protocol/queue/IMU
+packet/GPS UTC tests, actual logger writer state machine with fake storage,
+and Python decoder/recovery/monitor extraction all pass. No ESP-IDF SDK in
+this environment; both firmware profiles still require IDF 5.5.6 build,
+physical SPI/USB validation, CAN loss/latency measurements and removable
+media recovery tests. USB VBUS/CC and spare IMU GPIOs provisional; do not
+enable hardware until verified. Shared CAN2 powertrain topology migration,
+RTC, precise timestamps, calibration, 2 kHz/high-res mode, triggered buffer,
+rotation, wireless retrieval and transmission analytics remain pending.
+
 ## 2026-12-24 - Main baseline and next development phase
 
 All four local main branches advanced to bench-integration-2026-12-24
@@ -1864,3 +1888,4 @@ test conditions. No other hardware pass or failure is inferred here.
    calibration against captures. Define independent validity, freshness and
    lifetime-counter recovery rules before real accounting. Keep all bench
    totals isolated and CAN transmission disabled.
+

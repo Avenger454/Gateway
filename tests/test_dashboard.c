@@ -46,3 +46,9 @@ int main(void){
  puts("PASS CAN1 isolated bench session: source mapping, 500 kbps guard, stopped boot, scheduling, expiry, TX faults and listen-only restore (fake TWAI)");
  return 0;
 }
+
+
+// Logger disabled in this isolated CAN/dashboard regression test.
+void logging_can_rx(unsigned bus,uint32_t id,bool ext,bool rtr,unsigned dlc,const uint8_t *data,uint64_t us){
+ (void)bus;(void)id;(void)ext;(void)rtr;(void)dlc;(void)data;(void)us;
+}

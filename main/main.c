@@ -21,6 +21,8 @@
 #include "esp_app_desc.h"
 #include "serial_cmd.h"
 #include "settings.h"
+#include "logging.h"
+#include "motion.h"
 #define TAG "gateway"
 static bool diag=false,status_requested;
 static unsigned poll_ms=1;
@@ -77,7 +79,7 @@ static void command_impl(const char *s){
  }
  char can_alias[96];
  if(!strncmp(s,"can3 ",5)){snprintf(can_alias,sizeof(can_alias),"can2 %s",s+5);s=can_alias;}
- if(!strcmp(s,"help"))puts("help | version | status | vehicle status | vehicle stats clear | can status | can timing | can timing default/75/85/875 | can timing save | can timing factory | can sjw 0/1/2/3/4 | can all | can poll 1/2/5/10/pause/status | can poll source rxstatus/canintf | can poll schedule fixed/adaptive | can log on/off | can2/can3 status (same commands) | can2 regs | can2 log on/off | can2 test | can2 reset | can2 raw | can2 pins | can2 gpio test | can2 spi hw/sw | can2 spi 100/250/500/1000 | can2 repeat | can2 patterns | can2 patterns reverse | can2 gap 0/10/25/50/100/1000/10000 | can bench on/off | can bench dump <channel> <expected> | can stats clear | can2 bench on/off | can2 stats clear | can2 buffer rx0/alternate | diag on/off | config | can/can2/can3 bitrate 125/250/500/1000 | dash bench start confirm | dash bench stop | dash status | trip status | trip reset a/b | trip recover confirm");
+ if(!strcmp(s,"help"))puts("help | version | status | vehicle status | vehicle stats clear | can status | can timing | can timing default/75/85/875 | can timing save | can timing factory | can sjw 0/1/2/3/4 | can all | can poll 1/2/5/10/pause/status | can poll source rxstatus/canintf | can poll schedule fixed/adaptive | can log on/off | can2/can3 status (same commands) | can2 regs | can2 log on/off | can2 test | can2 reset | can2 raw | can2 pins | can2 gpio test | can2 spi hw/sw | can2 spi 100/250/500/1000 | can2 repeat | can2 patterns | can2 patterns reverse | can2 gap 0/10/25/50/100/1000/10000 | can bench on/off | can bench dump <channel> <expected> | can stats clear | can2 bench on/off | can2 stats clear | can2 buffer rx0/alternate | diag on/off | config | can/can2/can3 bitrate 125/250/500/1000 | dash bench start confirm | dash bench stop | dash status | trip status | trip reset a/b | trip recover confirm | log status | log start ram/test/usb confirm | log stop | log dump | imu status | imu start confirm | imu stop");
  else if(!strcmp(s,"version"))printf("Firmware %s\n",esp_app_get_description()->version);
  else if(!strcmp(s,"status"))status_requested=true;
  else if(!strcmp(s,"dash status"))can_native_dashboard_report();
@@ -180,6 +182,7 @@ static void enqueue_can(const char *s){
  if(xQueueSend(can_commands,&cmd,0)!=pdTRUE)puts("ERR CAN command queue full");
 }
 static void command(const char *s){
+ if(logging_command(s)||motion_command(s))return;
  if(can_native_dashboard_mode()&&(!strncmp(s,"can timing ",11)||!strncmp(s,"can sjw ",8)||!strncmp(s,"can bitrate ",12)||!strcmp(s,"can bench on"))){puts("ERR stop dashboard bench first");return;}
  if(!strncmp(s,"can bench dump ",15)&&(s[15]=='2'||s[15]=='3')){enqueue_can(s);return;}
  if(!strcmp(s,"can bench on")||!strcmp(s,"can bench off")){bool on=!strcmp(s,"can bench on");can_native_bench(on);enqueue_can(on?"can2 bench on":"can2 bench off");return;}
@@ -242,6 +245,7 @@ void app_main(void){
  gps_t gps={0};double volts[4]={NAN,NAN,NAN,NAN};unsigned adc_errors=0,fram_errors=0,channel=0;
  can_native_set_log(false);
  serial_cmd_init();
+ logging_init();
  int64_t last=esp_timer_get_time(),last_adc=last;
  while(1){
   serial_cmd_poll(command);
@@ -249,8 +253,20 @@ void app_main(void){
   can_mcp_frame_t frame;
   for(unsigned i=0;i<2;i++)for(unsigned j=0;j<256&&can_mcp_receive(i,&frame);j++){telemetry_feed(i+2,frame.id,frame.extended,frame.remote,frame.dlc,frame.data,frame.timestamp_us);}
   uint8_t buf[256];int n;int64_t now=esp_timer_get_time();
-  while((n=uart_read_bytes(UART_NUM_1,buf,sizeof(buf),0))>0)gps_feed(&gps,buf,n,esp_timer_get_time());
-  if(adc_ok&&now-last_adc>=25000){last_adc=now;e=adc_read(channel,&volts[channel]);if(e!=ESP_OK){volts[channel]=NAN;adc_errors++;}channel=(channel+1)%4;}
+  while((n=uart_read_bytes(UART_NUM_1,buf,sizeof(buf),0))>0){
+   // Log each completed NMEA sentence separately even when UART reads batch several.
+   unsigned start=0;
+   for(unsigned k=0;k<(unsigned)n;k++)if(buf[k]=='\r'||buf[k]=='\n'||k+1==(unsigned)n){
+    int64_t old_rmc=gps.rmc_us,old_gga=gps.gga_us;
+    gps_feed(&gps,buf+start,k-start+1,esp_timer_get_time());start=k+1;
+    if(gps.rmc_us!=old_rmc){
+     logging_gps_speed(gps.rmc_valid,gps.mph,gps.rmc_us);
+     if(gps.utc_valid)logging_utc(gps.utc_unix_us,gps.rmc_us);
+    }
+    if(gps.gga_us!=old_gga)logging_gps_fix(gps.gga_valid,gps.latitude,gps.longitude,gps.hdop,gps.satellites,gps.gga_us);
+   }
+  }
+  if(adc_ok&&now-last_adc>=25000){last_adc=now;e=adc_read(channel,&volts[channel]);if(e!=ESP_OK){volts[channel]=NAN;adc_errors++;}logging_adc(channel,e==ESP_OK,volts[channel],esp_timer_get_time());channel=(channel+1)%4;}
   now=esp_timer_get_time();
   if(can_native_dashboard_active()){
    /* Publish only CAN2 MS3 observations. Distances are explicitly SIM and
@@ -274,6 +290,7 @@ void app_main(void){
    ESP_LOGI(TAG,"GPS bytes=%llu good=%llu bad=%llu speed_valid=%d mph=%.2f fix=%d sats=%u HDOP=%.2f lat=%.6f lon=%.6f",(unsigned long long)gps.bytes,(unsigned long long)gps.good,(unsigned long long)gps.bad,gps_speed_valid(&gps,now),gps_speed_valid(&gps,now)?gps.mph:NAN,gps_position_valid(&gps,now),gps.satellites,gps.hdop,gps_position_valid(&gps,now)?gps.latitude:NAN,gps_position_valid(&gps,now)?gps.longitude:NAN);
    if(trip_ok){totals_t a=trips_value(&trips,0,&totals),b=trips_value(&trips,1,&totals);ESP_LOGI(TAG,"SIM trips A=%.4f B=%.4f miles",a.distance_mm/1609344.0,b.distance_mm/1609344.0);}
    ESP_LOGI(TAG,"FRAM write errors=%u",fram_errors);
+   motion_report();
    can_native_report();
    enqueue_can("mcp report");
    config_report();
@@ -283,3 +300,4 @@ void app_main(void){
   vTaskDelay(1);
  }
 }
+

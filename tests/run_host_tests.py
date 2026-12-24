@@ -28,3 +28,19 @@ with tempfile.TemporaryDirectory() as work:
  exe=pathlib.Path(work)/"test_dashboard"
  subprocess.run([os.environ.get("CC","cc"),"-std=c11","-Wall","-Wextra","-Werror","-I",str(root/"tests/stubs"),"-I",str(root/"main"),str(root/"tests/test_dashboard.c"),str(root/"main/telemetry.c"),str(root/"main/dash_source.c"),"-lm","-o",str(exe)],check=True)
  subprocess.run([str(exe)],check=True)
+
+
+with tempfile.TemporaryDirectory() as work:
+ exe=pathlib.Path(work)/"test_acquisition"
+ subprocess.run([os.environ.get("CC","cc"),"-std=c11","-Wall","-Wextra","-Werror","-pedantic","-I",str(root/"main"),
+                 str(root/"tests/test_acquisition.c"),str(root/"main/log_format.c"),
+                 str(root/"main/imu_format.c"),str(root/"main/gps.c"),"-lm","-o",str(exe)],check=True)
+ subprocess.run([str(exe)],check=True)
+import sys
+subprocess.run([sys.executable,str(root/"tests/test_decode_log.py")],check=True)
+
+with tempfile.TemporaryDirectory() as work:
+ exe=pathlib.Path(work)/"test_log_writer"
+ subprocess.run([os.environ.get("CC","cc"),"-std=c11","-Wall","-Wextra","-Werror","-I",str(root/"tests/stubs"),"-I",str(root/"main"),
+                 str(root/"tests/test_log_writer.c"),str(root/"main/log_format.c"),"-lm","-o",str(exe)],check=True)
+ subprocess.run([str(exe)],check=True)

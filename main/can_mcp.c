@@ -1,4 +1,5 @@
 #include "can_mcp.h"
+#include "logging.h"
 #include "can_bench.h"
 #include "can_config.h"
 #include "driver/spi_master.h"
@@ -374,6 +375,7 @@ static void poll_channel(void){
   C.frames++;C.extended+=ext;C.remote+=rtr;
   can_mcp_frame_t frame={.id=id,.extended=ext,.remote=rtr,.dlc=len,.timestamp_us=esp_timer_get_time()};
   if(!rtr)memcpy(frame.data,r+6,len);
+  logging_can_rx(active+2,id,ext,rtr,len,frame.data,frame.timestamp_us);
   if(capture){
    uint32_t before=bench[active].unique;
    bench_feed(&bench[active],id,ext,rtr,dlc,frame.data,frame.timestamp_us,b,r+1,&trace);
@@ -634,3 +636,4 @@ void can_mcp_clear_stats(void){
 }
 
 void can_mcp_buffer_policy(bool alternate){alternate_buffers=alternate;prefer_rx1[0]=prefer_rx1[1]=false;printf("Shared MCP buffer policy=%s\n",alternate?"alternate":"rx0");}
+

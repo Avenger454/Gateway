@@ -1,0 +1,24 @@
+menu "Firebird bench acquisition"
+    config FIREBIRD_IMU_SPI
+        bool "Enable dedicated ICM-42688-P SPI3 bench driver"
+        default n
+        help
+            Enable only after verifying breakout supply, signal voltage, and
+            spare pins on the actual board. Runtime start also requires confirmation.
+    config FIREBIRD_IMU_SCK
+        int "IMU SCK GPIO (provisional)"
+        depends on FIREBIRD_IMU_SPI
+        default 6
+    config FIREBIRD_IMU_MOSI
+        int "IMU MOSI GPIO (provisional)"
+        depends on FIREBIRD_IMU_SPI
+        default 7
+    config FIREBIRD_IMU_MISO
+        int "IMU MISO GPIO (provisional)"
+        depends on FIREBIRD_IMU_SPI
+        default 21
+    config FIREBIRD_IMU_CS
+        int "IMU CS GPIO (provisional)"
+        depends on FIREBIRD_IMU_SPI
+        default 39
+endmenu

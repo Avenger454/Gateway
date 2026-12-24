@@ -238,3 +238,19 @@ listen-only. SPEEDO CAN bench is opt-in, listen-only; preserve demo, preview,
 artwork and exact display configuration. No physical flash or traffic by
 this agent. Coordinate any new IDs/commands with affected repos; update
 status and run all peer host tests after changes.
+
+
+## v0.9.0 logging / motion branch handoff (2026-12-24)
+
+Read docs/LOGGING_MOTION_090.md and the head of STATUS.md before work. Keep
+raw logging bench-only. No producer may block on storage or allocate per
+record. Preserve the 512-record bounded queue/drop accounting and VPB1
+byte contract; test old logs with the offline decoder if changing format.
+Log timestamps are host acquisition estimates, not wire/PPS timestamps.
+Keep SPI3 IMU independently opt-in and use confirmed spare pins only; do
+not enable questionable breakout wiring or change existing assignments.
+Default native USB Serial/JTAG is unchanged. Experimental USB host profile
+requires UART0-only console and verified VBUS/CC wiring, never formats media
+or overwrites existing files. Verify both builds in IDF and run concurrent
+CAN, IMU and storage benchmarks on isolated hardware before merging.
+No tune changes, powertrain TX or production odometer writes.
