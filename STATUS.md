@@ -1,5 +1,119 @@
 # Firebird Gateway status
 
+## 2026-12-24 - Four-device integration baseline
+
+Local tag bench-integration-2026-12-24. Pre-baseline source revisions:
+Gateway feature/v0.8.2 3916384, CAN-Simulator feature/v0.8.2 78d2395,
+SPEEDO feature/speedo-dash-control 683cabf, DashControl feature/dash-control-can
+d49900f plus the tested panel, touch and CAN changes. See Gateway
+docs/BENCH_INTEGRATION_2026-12-24.md for flags, wiring and image hashes.
+All four host suites passed with Zig. The combined test passed using
+temporary peer source copies and a single byte-identical dash_can.h.
+Shared telemetry and page headers and their dashboard contracts match.
+Local IDF 5.5.6 images passed checksum and validation hash checks.
+No rebuild, flash or new traffic in this review. Archive includes effective
+build configs separately from Git. Retest the 13 excess raw CAN2 counts
+on soldered hardware. Breadboard contact issues remain unconfirmed.
+
+## 2026-12-24 - Segmented simulated endurance and page control
+
+Gateway 0.8.2 COM12 and simulator 0.8.2 COM13 on isolated CAN2.
+SPEEDO 683cabf COM8 and DashControl on isolated CAN1. Both 500 kbps.
+15 individually started 120 s Gateway bench sessions with gaps, 30 min
+cumulative. All deadline stops restored listen-only ESP_OK. No auto re-arm.
+Simulator drive target 180 slots/s, about 167/s before suppression.
+Estimated CAN2 utilization 3.7-4.5% before suppression and CAN1 0.6-0.8%
+at 111-135 bits/frame. Each dropout suppressed group 31 after 3 s
+and included a separate ~7 s simulator stop and restart. SPEEDO showed
+F -> C -> F in all three, then 0 after every session. Sampled status
+does not establish exact expiry latency, physical rendering or FPS.
+
+Simulator attempts = submissions = TX successes = 298305. No failures
+or rejections. CAN2 nine expected group counters total 308310 including
+10005 prior cruise frames. Raw RX increased 298318, 13 extra. Final
+zero_checks=zero_pending=13, zero_rejected=0. Counts correlate, cause
+unconfirmed. No new suspect reads, SPI errors, overflow or queue drops.
+Investigate ID 0/DLC 0 reads with independent capture before changing
+MCP validation. No claim of exact raw CAN2 agreement.
+
+Gateway CAN1 TX successes and SPEEDO accepted totals both 49865
+(35571 dynamics, 7149 trip, 7145 odometer). No new malformed, duplicate,
+jump or flush counts. Seven alternating page changes seq 6-12 during
+session 15. Gateway CAN1 RX rose 14 to 21. COM9 left closed.
+Simulator stopped, pending=0, drive/cruise restored. Gateway TX inactive.
+No firmware or persistent settings changed. Isolated simulation only.
+
+| Run | Scenario | Simulator TX | CAN2 raw | Gateway TX | SPEEDO accepted |
+|---:|---|---:|---:|---:|---:|
+| 1 | idle | 20540 | 20540 | 3323 | 3323 |
+| 2 | accel | 20538 | 20540 | 3324 | 3324 |
+| 3 | cruise | 20538 | 20539 | 3324 | 3324 |
+| 4 | shift | 20538 | 20538 | 3321 | 3321 |
+| 5 | dropout | 17284 | 17284 | 3329 | 3329 |
+| 6 | idle | 20540 | 20540 | 3324 | 3324 |
+| 7 | accel | 20538 | 20539 | 3322 | 3322 |
+| 8 | cruise | 20539 | 20539 | 3324 | 3324 |
+| 9 | shift | 20536 | 20537 | 3325 | 3325 |
+| 10 | dropout | 17282 | 17282 | 3329 | 3329 |
+| 11 | idle | 20537 | 20538 | 3321 | 3321 |
+| 12 | accel | 20539 | 20542 | 3323 | 3323 |
+| 13 | cruise | 20537 | 20538 | 3321 | 3321 |
+| 14 | shift | 20537 | 20539 | 3324 | 3324 |
+| 15 | dropout | 17282 | 17283 | 3331 | 3331 |
+
+## 2026-12-24 - Isolated simulated cruise and page switching
+
+COM13 simulator 0.8.2 drive/cruise on CAN2, COM12 Gateway 0.8.2,
+COM8 SPEEDO 683cabf and DashControl on separate CAN1, both 500 kbps.
+Source stopped at 60.03 s. Target 180 slots/s, achieved ~167 frames/s.
+10005 attempts, submissions and TX successes, 0 failed/rejected. CAN2
+received 10005 with no new suspect reads, overflow or SPI errors.
+Approximate utilization at 111-135 bits/frame: CAN2 3.7-4.5%, CAN1
+0.6-0.8% at ~28 frames/s. CAN1 Gateway submitted and completed 1797,
+0 failed/rejected. SPEEDO accepted 1282 dynamics + 258 trip + 257 odo,
+0 malformed, duplicates or jumps. Six page changes seq 0..5, four during
+cruise and two after dynamics expired. Validity F -> C -> 0. Status
+sampling does not prove exact expiry latency or displayed values.
+Simulator stopped, pending=0. Gateway stop/listen-only ESP_OK, TX inactive.
+No COM9 reopen, firmware changes or vehicle validation. Simulator left
+in stopped drive/cruise profile.
+Owner confirmed speed, vacuum and needle movement looked correct during
+simulated cruise. Visual check only. No independent calibration or FPS measurement.
+
+## 2026-12-24 - DashControl page switching verified after wiring correction
+
+Owner found reversed DashControl TX/RX, corrected wiring and confirmed
+control works. No firmware change. On the isolated bench COM9 logged
+local TX success for sequences 6 through 10. COM8 applied all five in
+order: VAC/BOOST, ROAD, VAC/BOOST, ROAD, VAC/BOOST. Gateway COM12 CAN1
+frame count rose from 0 to 5 with zero bus errors. DashControl cumulative
+bus_errors=7 and tx_failed=6 stayed unchanged across those successes.
+TEC fell to 171, still error passive. Verify recovery on a fresh boot
+with DashControl CAN disconnected through startup before longer testing.
+This test covered page control without live telemetry.
+
+## 2026-12-24 - Isolated page TX failure confirmed
+
+Synchronized COM9/12/8 capture. DashControl started running with zero
+errors. Five alternating page submissions seq 0..4 all failed locally.
+First alert 0x1700 included error-passive, then 0x600 bus error + TX
+failure. TEC 136 to 168, REC 0, bus_errors 6, tx_failed 5. No success
+or bus-off alert in this sample. Gateway CAN1 TX off, zero frames and
+zero bus errors. No SPEEDO page change logged. Owner confirmed ROAD.
+Check DashControl TXD/CTX and RXD/CRX routing, transceiver supply,
+ground and enable, then CAN pair and termination before further tests.
+No specific wiring fault established. Prior offline cause unconfirmed.
+
+## 2026-12-24 - Isolated CAN1 three-board page test
+
+Owner confirmed shared bus. During 103 s of simultaneous monitoring,
+DashControl COM9 submitted ROAD seq 13, BOOST 14 and ROAD 15.
+Further touches had no logged submission. Gateway COM12 TX inactive,
+CAN1 listen-only 500 kbps, frames and bus errors zero at all 11 checks
+through 100 s. SPEEDO COM8 logged no page change. Owner confirmed no visible change.
+Submission does not prove transmission. Check DashControl TWAI state,
+TX failures, TXD/RXD routing and transceiver before changing protocol.
+
 ## 2026-12-23 - SPEEDO visual and segmented endurance checks passed
 
 Patched Gateway 0.8.2 (9F8350AAFB8C, base 324ffeb) and simulator

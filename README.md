@@ -1,5 +1,5 @@
 # Firebird Gateway
-Bench-only ESP-IDF 5.5.x starter for ESP32-S3-N8R2. Not vehicle-ready. No CAN transmission or real odometer updates. Simulation uses separate FRAM slots at 0x1000 and 0x1080. Never migrate simulated totals into vehicle records.
+Bench-only ESP-IDF 5.5.x starter for ESP32-S3-N8R2. Not vehicle-ready. Listen-only at startup. Only an explicitly authorized isolated CAN1 bench session may transmit. No real odometer updates. See the [four-device baseline](docs/BENCH_INTEGRATION_2026-12-24.md). Simulation uses separate FRAM slots at 0x1000 and 0x1080. Never migrate simulated totals into vehicle records.
 
 ## Development baseline
 
